@@ -58,8 +58,8 @@ function UTDKernels.F_utd(x::Dual{T,V,N}) where {T,V,N}
 end
 
 # d/dz erfcx(z) = 2z·erfcx(z) − 2/√π. The subtraction costs a factor 2|z|^2, and
-# it leaves only rounding noise from |z| near 1e8. In the right half-plane at
-# |z|>=8 the derivative of the asymptotic series avoids the subtraction: its terms
+# it leaves only rounding noise from |z| near 1e8. At |z|>=8 the derivative
+# of the algebraic asymptotic series avoids the subtraction: its terms
 # (2m+1)!!/(2z^2)^m reach 1e-22 by m=32 at |z|=8 and fall until m is near |z|^2.
 function _erfcx_partials(z_val, f_val, p_re, p_im, lanes::Val)
     scalar = real(z_val)
@@ -67,7 +67,7 @@ function _erfcx_partials(z_val, f_val, p_re, p_im, lanes::Val)
     sqrt_pi = sqrt(oftype(scalar, π))
     re_primal = UTDKernels._primal_value(real(z_val))
     im_primal = UTDKernels._primal_value(imag(z_val))
-    if !(re_primal > zero(re_primal) && re_primal^2 + im_primal^2 >= 64)
+    if hypot(re_primal, im_primal) < 8
         derivative = two * z_val * f_val - two / sqrt_pi
         return ntuple(i -> derivative * complex(p_re[i], p_im[i]), lanes)
     end
@@ -85,13 +85,23 @@ function _erfcx_partials(z_val, f_val, p_re, p_im, lanes::Val)
     end
     factor = -total / sqrt_pi
     # Apply each live seed before the second inverse factor can underflow.
-    return ntuple(i -> factor * ((complex(p_re[i], p_im[i]) * inverse_z) * inverse_z), lanes)
+    algebraic = ntuple(i -> factor * ((complex(p_re[i], p_im[i]) * inverse_z) * inverse_z), lanes)
+    re_primal > 0 && return algebraic
+
+    # E(z)=2exp(z²)-E(-z) gives E'(z)=4z exp(z²)+E'(-z).
+    # On the imaginary axis the exact imaginary component is 2z exp(z²),
+    # while the algebraic derivative is real. The Gaussian owner also
+    # handles finite arguments whose square overflows native arithmetic.
+    # The nested complex argument carries any active inner derivatives.
+    gaussian = im * UTDKernels._faddeeva_scaled_gaussian(im * z_val, 1)
+    correction = iszero(re_primal) ? gaussian : two * gaussian
+    return ntuple(i -> algebraic[i] + correction * complex(p_re[i], p_im[i]), lanes)
 end
 
 function SpecialFunctions.erfcx(z::Complex{Dual{T,V,N}}) where {T,V,N}
     # Primal evaluation
     z_val = Complex(value(real(z)), value(imag(z)))
-    f_val = SpecialFunctions.erfcx(z_val)
+    f_val = UTDKernels._faddeeva_erfcx(z_val)
     tangent = _erfcx_partials(z_val, f_val, partials(real(z)), partials(imag(z)), Val(N))
     dr = map(real, tangent)
     di = map(imag, tangent)

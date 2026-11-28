@@ -1,7 +1,30 @@
 using Test
 using UTDKernels
+using ForwardDiff
 
 @testset "Transition function F_utd" begin
+
+    @testset "continued transition and original oscillatory phase" begin
+        # Principal square root and the defining complementary error
+        # function at 110 decimal digits, rounded only at the end.
+        for (x, reference) in (
+            (-1e6, -3224.3929776750156 + 1470.7857602156362im),
+            (-1e12, -3516008.8920032703 + 451713.4641499222im),
+            (-1e16, 352395892.28668755 + 38481709.2636595im),
+        )
+            @test F_utd(x) ≈ reference rtol=8eps(Float64)
+            @test F_utd(complex(x, 0.0)) ≈ reference rtol=8eps(Float64)
+        end
+        lower = F_utd(complex(-1e16, -0.0))
+        @test real(lower) == 1
+        @test imag(lower) ≈ -5e-17 rtol=8eps(Float64)
+        slope = ForwardDiff.derivative(t -> F_utd(complex(t, oftype(t, 1e10))), 0.0)
+        @test slope ≈ 5.0000000015e-21im rtol=8eps(Float64)
+        # The exponentially small real derivative is resolved at the switch.
+        axis_slope = ForwardDiff.derivative(t -> F_utd(complex(t, oftype(t, 64))), 0.0)
+        @test real(axis_slope) ≈ -2.2563778763299785e-27 rtol=8eps(Float64)
+        @test imag(axis_slope) ≈ 1.2815448241003322e-4 rtol=64eps(Float64)
+    end
 
     @testset "F(0) limit" begin
         val = F_utd(0.0)

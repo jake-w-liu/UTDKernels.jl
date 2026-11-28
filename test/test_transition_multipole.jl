@@ -64,6 +64,30 @@ end
         end
     end
 
+    @testset "Gaussian tangents on the imaginary erfcx axis" begin
+        # E′ = 2zE − 2/√π and E″ = 2E + 2zE′, evaluated at 115 digits.
+        for field in (erfcx, z -> multipole_transition([im * z]))
+            curve(t) = field(complex(t, oftype(t, 8)))
+            curvature = ForwardDiff.derivative(t -> ForwardDiff.derivative(curve, t), 0.0)
+            @test real(curvature) ≈ -4.07367966199354e-26 rtol=8eps(Float64)
+            @test imag(curvature) ≈ 0.002313709569942237 rtol=8eps(Float64)
+        end
+        far(t) = multipole_transition([im * complex(t, oftype(t, 70))])
+        slope = ForwardDiff.derivative(far, 0.0)
+        @test slope ≈ 0.000115175996495034 rtol=8eps(Float64)
+    end
+
+    @testset "Gaussian reflection near the lower diagonal" begin
+        # 110-decimal evaluations of exp(z²) erfc(z), for nodes equal to iz.
+        # A native complex square shifts the oscillatory phase by order one.
+        for (z, reference) in (
+            (complex(-1e8, nextfloat(1e8)), 0.03756757527040648 - 0.09435853626021114im),
+            (complex(-1e8, prevfloat(1e8, 3)), -4022.883845581227 - 14733.69922853014im),
+        )
+            @test multipole_transition([im * z]) ≈ reference rtol=8eps(Float64)
+        end
+    end
+
     @testset "scaled Faddeeva derivative recurrence" begin
         for node in (0.3 + 0.8im, -0.7 + 1.2im)
             scaled = UTDKernels._faddeeva_scaled_derivatives(node, 12)

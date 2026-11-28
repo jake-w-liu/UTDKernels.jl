@@ -9,8 +9,24 @@ const _FADDEEVA_FORWARD_RADIUS = 1.5
 const _FADDEEVA_TAYLOR_RADIUS = 12.0
 const _FADDEEVA_STABLE_MAX_ORDER = 256
 
+@inline _transition_exp(z::Real) = exp(z)
+
+@inline function _transition_exp(z::Complex)
+    _number_contains_ad(z) || return exp(z)
+    # A zero-valued imaginary dual can carry a nonzero phase derivative.
+    # Multiply sine and cosine by the damping before recovering the tangent.
+    return exp(real(z)) * cis(imag(z))
+end
+
 @inline function _faddeeva_erfcx(z::Number)
     try
+        x, y = _primal_value(real(z)), _primal_value(imag(z))
+        if z isa Complex && x < 0 && hypot(x, y) >= 8
+            # Recover the Gaussian from the original coordinates. The
+            # scaled-error-function backend may round its rapidly varying
+            # phase before reduction near the two left diagonals.
+            return 2 * _faddeeva_scaled_gaussian(im * z, 0) - erfcx(-z)
+        end
         return erfcx(z)
     catch error
         error isa MethodError || rethrow()
@@ -168,7 +184,7 @@ function _faddeeva_scaled_gaussian_wide(
     output_type = _faddeeva_output_type(z)
     return setprecision(BigFloat, 256) do
         high_z = _faddeeva_widen_bigfloat(z)
-        previous = exp(-(high_z * high_z))
+        previous = _transition_exp(-(high_z * high_z))
         order == 0 && return convert(output_type, previous)
         current = -2high_z * previous
         @inbounds for index in 1:(order - 1)
@@ -188,7 +204,15 @@ end
     if !_number_isfinite(primal_squared)
         return _faddeeva_scaled_gaussian_wide(z, order)
     end
-    previous = exp(-(z * z))
+    scalar_type = typeof(real(primal_z))
+    if scalar_type <: Union{Float16,Float32,Float64} && abs(primal_z) >= 8 &&
+       abs(real(primal_squared)) <= (order + 4) * log(floatmax(scalar_type))
+        # A binary square can discard an order-one phase while the modulus
+        # of the Gaussian remains ordinary. Binary input products are exact
+        # in the wide workspace, before exp reduces the angle.
+        return _faddeeva_scaled_gaussian_wide(z, order)
+    end
+    previous = _transition_exp(-(z * z))
     order == 0 && return previous
     current = -2z * previous
     @inbounds for index in 1:(order - 1)

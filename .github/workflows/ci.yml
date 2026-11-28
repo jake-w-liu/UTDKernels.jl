@@ -18,7 +18,6 @@ jobs:
   test:
     name: Julia ${{ matrix.julia }} / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -39,7 +38,6 @@ jobs:
   legacy-forwarddiff:
     name: ForwardDiff 0.10 / latest Julia / Ubuntu
     runs-on: ubuntu-latest
-    timeout-minutes: 120
     env:
       JULIA_NUM_THREADS: '4'
     steps:

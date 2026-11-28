@@ -36,6 +36,33 @@ function _F_utd_erfcx(x::Number)
     # derivative, so removing the surrogate does not change AD behavior there.
     sqrtx = safe_sqrt(x)
     z = exp(+im * π/4) * sqrtx   # argument of erfcx
+    xr = _primal_value(real(x))
+    yi = _primal_value(imag(x))
+    if _passive_supported_type(x) && !(x isa Real && xr >= 0) &&
+       hypot(xr, yi) >= MIN_F_PRIME_ASYMPTOTIC_THRESHOLD
+        # For E(z)=erfcx(z), z²=ix exactly. The inverse-power part of
+        # sqrt(pi)*z*E(z) is common to both half-planes. On the upper bank
+        # E(z)=2exp(ix)-E(-z); on the positive imaginary x-axis the
+        # exponentially small term has half that coefficient. Use the
+        # original x for its phase: squaring the rounded root can change
+        # the answer by order one. Differentiating the inverse-power sum
+        # also keeps the small slope when F is close to one.
+        argument = complex(x) + zero(z)
+        algebraic = _passive_asymptotic_bundle(argument).F
+        multiplier = if xr < 0 && (yi > 0 || (iszero(yi) && !signbit(yi)))
+            2
+        elseif iszero(xr) && yi > 0
+            1
+        else
+            0
+        end
+        iszero(multiplier) && return algebraic
+        result = algebraic + multiplier * sqrt(π) * z * _transition_exp(im * argument)
+        _number_isfinite(result) || throw(DomainError(
+            x, "transition function is non-finite at the requested argument",
+        ))
+        return result
+    end
     scaled_erfcx = try
         erfcx(z)
     catch err
@@ -60,7 +87,8 @@ Evaluate the UTD transition function at `x` (real or complex).
 Real values use the general erfcx representation. The ForwardDiff extension
 uses the shared stable analytic derivative from positive real `x=4` to avoid
 cancellation in the erfcx product rule. Supported complex arguments on the passive sheet use
-the small/direct/asymptotic backend; other arguments use general erfcx.
+the small/direct/asymptotic backend. Outside it, large binary arguments use the
+inverse-power expansion with its sheet-dependent exponential.
 
 Throws `ArgumentError` when `SpecialFunctions.erfcx` has no method for the
 scaled complex type derived from `x`. This currently includes finite

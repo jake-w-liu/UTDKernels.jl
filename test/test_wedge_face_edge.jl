@@ -316,6 +316,36 @@ end
             @test abs(got - expected) <= (radius < 8 ? 1e-11 : 8eps(Float64)) * abs(expected)
         end
 
+        # 105-decimal evaluations of 2z exp(z²) erfc(z)-2/sqrt(pi).
+        # The imaginary-axis derivative has an exponentially small component;
+        # continue directly into the left half-plane and across Re(z²)=0.
+        for (z, expected) in (
+            (0.0 + 8.0im, 0.0090306208161815 + 2.5660974248778207e-27im),
+            (0.0 - 16.0im, 0.0022169066967851997 - 2.1172035381470353e-110im),
+            (0.0 + 1e8im, 5.641895835477564e-17 + 0.0im),
+            (-0.1 + 1e8im, 5.641895835477564e-17 - 1.128379167095513e-25im),
+            (-6.75 + 7.25im, 0.009753613174875282 - 0.04062456562142082im),
+            (-8.0 + 8.0im, 45.2458214119458 + 0.8961337113705485im),
+            (-7.999 + 8.0im, 44.50513260156427 + 1.591258467624551im),
+            (-8.001 + 8.0im, 45.98724178705548 + 0.17784841309543045im),
+            (-8e7 + 1e8im, 7.551615484726063e-18 - 3.3562735487671406e-17im),
+            (complex(-1e8, nextfloat(1e8)), 11358191.069581768 + 26385222.306123525im),
+            (complex(-1e8, prevfloat(1e8, 3)), 3751316614821.144 + 2142163076589.783im),
+        )
+            dual = complex(
+                ForwardDiff.Dual{:erfcx_axes}(real(z), 1.0, 0.3),
+                ForwardDiff.Dual{:erfcx_axes}(imag(z), 0.0, -1.7),
+            )
+            value = SpecialFunctions.erfcx(dual)
+            for (lane, seed) in enumerate((1.0 + 0.0im, 0.3 - 1.7im))
+                got = complex(ForwardDiff.partials(real(value))[lane],
+                              ForwardDiff.partials(imag(value))[lane])
+                @test got ≈ expected * seed rtol=4e-14
+                iszero(real(z)) && lane == 1 &&
+                    @test imag(got) ≈ imag(expected) rtol=4eps(Float64)
+            end
+        end
+
         # Off the transition ray z^2 overflows at huge |z| although the result is
         # representable: -1/(sqrt(pi)*z^2) = 1im/(2*sqrt(pi)*1e310) here. The value is
         # subnormal, so it carries about 43 bits.
