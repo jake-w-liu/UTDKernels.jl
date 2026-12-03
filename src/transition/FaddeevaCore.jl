@@ -177,41 +177,7 @@ function _faddeeva_scaled_derivatives_taylor(
     end
 end
 
-function _faddeeva_scaled_gaussian_wide(
-    z::T,
-    order::Integer,
-)::typeof(complex(float(zero(T)))) where {T<:Number}
-    output_type = _faddeeva_output_type(z)
-    return setprecision(BigFloat, 256) do
-        high_z = _faddeeva_widen_bigfloat(z)
-        previous = _transition_exp(-(high_z * high_z))
-        order == 0 && return convert(output_type, previous)
-        current = -2high_z * previous
-        @inbounds for index in 1:(order - 1)
-            next_value = (-2high_z * current - 2previous) / (index + 1)
-            previous, current = current, next_value
-        end
-        return convert(output_type, current)
-    end
-end
-
-@inline function _faddeeva_scaled_gaussian(
-    z::T,
-    order::Integer,
-)::typeof(complex(float(zero(T)))) where {T<:Number}
-    primal_z = complex(_primal_value(real(z)), _primal_value(imag(z)))
-    primal_squared = primal_z * primal_z
-    if !_number_isfinite(primal_squared)
-        return _faddeeva_scaled_gaussian_wide(z, order)
-    end
-    scalar_type = typeof(real(primal_z))
-    if scalar_type <: Union{Float16,Float32,Float64} && abs(primal_z) >= 8 &&
-       abs(real(primal_squared)) <= (order + 4) * log(floatmax(scalar_type))
-        # A binary square can discard an order-one phase while the modulus
-        # of the Gaussian remains ordinary. Binary input products are exact
-        # in the wide workspace, before exp reduces the angle.
-        return _faddeeva_scaled_gaussian_wide(z, order)
-    end
+@inline function _faddeeva_gaussian_recurrence(z::Number, order::Integer)
     previous = _transition_exp(-(z * z))
     order == 0 && return previous
     current = -2z * previous
@@ -220,6 +186,37 @@ end
             (-2z * current - 2previous) / (index + 1)
     end
     return current
+end
+
+@inline function _faddeeva_scaled_gaussian(
+    finish::F,
+    z::T,
+    order::Integer,
+) where {F,T<:Number}
+    primal_z = complex(_primal_value(real(z)), _primal_value(imag(z)))
+    primal_squared = primal_z * primal_z
+    scalar_type = typeof(real(primal_z))
+    wide_phase = scalar_type <: Union{Float16,Float32,Float64} && abs(primal_z) >= 8 &&
+                 abs(real(primal_squared)) <= (order + 4) * log(floatmax(scalar_type))
+    if !_number_isfinite(primal_squared) || wide_phase
+        # A binary square can discard an order-one phase while the modulus
+        # of the Gaussian remains ordinary. Binary input products are exact
+        # in the wide workspace. Finish there so any derivative seeds can
+        # scale the Gaussian before conversion to the output type.
+        return setprecision(BigFloat, 256) do
+            finish(_faddeeva_gaussian_recurrence(_faddeeva_widen_bigfloat(z), order))
+        end
+    end
+    return finish(_faddeeva_gaussian_recurrence(z, order))
+end
+
+@inline function _faddeeva_scaled_gaussian(
+    z::T,
+    order::Integer,
+)::typeof(complex(float(zero(T)))) where {T<:Number}
+    return _faddeeva_scaled_gaussian(z, order) do gaussian
+        convert(_faddeeva_output_type(z), gaussian)
+    end
 end
 
 function _faddeeva_scaled_derivative_asymptotic_upper(

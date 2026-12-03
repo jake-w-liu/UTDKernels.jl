@@ -57,45 +57,76 @@ function UTDKernels.F_utd(x::Dual{T,V,N}) where {T,V,N}
     return UTDKernels._F_utd_erfcx(x)
 end
 
+@inline _erf_zero_seed(x::Real) = iszero(x)
+@inline _erf_zero_seed(x::Dual) = _erf_zero_seed(value(x)) && all(_erf_zero_seed, partials(x))
+
 # d/dz erfcx(z) = 2z·erfcx(z) − 2/√π. The subtraction costs a factor 2|z|^2, and
 # it leaves only rounding noise from |z| near 1e8. At |z|>=8 the derivative
 # of the algebraic asymptotic series avoids the subtraction: its terms
 # (2m+1)!!/(2z^2)^m reach 1e-22 by m=32 at |z|=8 and fall until m is near |z|^2.
 function _erfcx_partials(z_val, f_val, p_re, p_im, lanes::Val)
-    scalar = real(z_val)
-    two = oftype(scalar, 2)
-    sqrt_pi = sqrt(oftype(scalar, π))
     re_primal = UTDKernels._primal_value(real(z_val))
     im_primal = UTDKernels._primal_value(imag(z_val))
     if hypot(re_primal, im_primal) < 8
-        derivative = two * z_val * f_val - two / sqrt_pi
-        return ntuple(i -> derivative * complex(p_re[i], p_im[i]), lanes)
+        work = z_val
+        value = f_val
+        if re_primal isa Union{Float16,Float32}
+            # The chain rule subtracts two O(1) terms. Re-evaluate the
+            # primal in the wider workspace before that cancellation,
+            # including any inner Duals, and round after applying seeds.
+            work = UTDKernels._faddeeva_widen_float64(z_val)
+            value = UTDKernels._faddeeva_erfcx(work)
+        end
+        two = oftype(real(work), 2)
+        sqrt_pi = sqrt(oftype(real(work), π))
+        derivative = two * work * value - two / sqrt_pi
+        return ntuple(lanes) do i
+            convert(typeof(z_val), derivative * complex(p_re[i], p_im[i]))
+        end
     end
-    # Working with 1/z keeps z^2 from overflowing at huge |z|.
-    inverse_z = inv(z_val)
-    inverse_square = inverse_z * inverse_z
-    inverse = -inverse_square / two
-    term = one(z_val)
-    total = term
-    negligible = eps(typeof(re_primal)) / 8
-    for m in 1:32
-        term *= (2m + 1) * inverse
-        total += term
-        scalar isa Dual || abs(term) <= negligible * abs(total) && break
-    end
-    factor = -total / sqrt_pi
-    # Apply each live seed before the second inverse factor can underflow.
-    algebraic = ntuple(i -> factor * ((complex(p_re[i], p_im[i]) * inverse_z) * inverse_z), lanes)
-    re_primal > 0 && return algebraic
 
-    # E(z)=2exp(z²)-E(-z) gives E'(z)=4z exp(z²)+E'(-z).
-    # On the imaginary axis the exact imaginary component is 2z exp(z²),
-    # while the algebraic derivative is real. The Gaussian owner also
-    # handles finite arguments whose square overflows native arithmetic.
-    # The nested complex argument carries any active inner derivatives.
-    gaussian = im * UTDKernels._faddeeva_scaled_gaussian(im * z_val, 1)
-    correction = iszero(re_primal) ? gaussian : two * gaussian
-    return ntuple(i -> algebraic[i] + correction * complex(p_re[i], p_im[i]), lanes)
+    # On both sides of the imaginary axis, split erfcx into the even
+    # Gaussian and an odd part. The odd part's derivative is real on
+    # the axis. At |Re z Im z| <= 1 its inverse-power series supplies
+    # the algebraic contribution across the axis, without a jump in
+    # the exponentially small imaginary derivative.
+    near_axis = !iszero(re_primal) &&
+                abs(re_primal) <= min(abs(im_primal), inv(abs(im_primal)))
+    negligible = eps(typeof(re_primal)) / 8
+    function asymptotic(work)
+        scalar = real(work)
+        # 1/z avoids forming z² at large magnitudes.
+        inverse_z = inv(work)
+        inverse = -(inverse_z * inverse_z) / oftype(scalar, 2)
+        term = one(work)
+        total = term
+        for m in 1:32
+            term *= (2m + 1) * inverse
+            total += term
+            scalar isa Dual || abs(term) <= negligible * abs(total) && break
+        end
+        factor = -total / sqrt(oftype(scalar, π))
+        # Apply each live seed before the second inverse factor can underflow.
+        algebraic = ntuple(i -> factor * ((complex(p_re[i], p_im[i]) * inverse_z) * inverse_z), lanes)
+        re_primal > 0 && !near_axis && return algebraic
+
+        # E(z)=2exp(z²)-E(-z) supplies the reflected term away from
+        # the imaginary axis. Scale each active seed before narrowing.
+        return UTDKernels._faddeeva_scaled_gaussian(im * work, 1) do gaussian
+            correction = (iszero(re_primal) || near_axis) ? im * gaussian : 2im * gaussian
+            ntuple(lanes) do i
+                _erf_zero_seed(p_re[i]) && _erf_zero_seed(p_im[i]) && return convert(typeof(z_val), algebraic[i])
+                return convert(typeof(z_val), algebraic[i] + correction * complex(p_re[i], p_im[i]))
+            end
+        end
+    end
+
+    near_axis || return asymptotic(z_val)
+    # The real component of 1/z can underflow first when Re z is
+    # subnormal, even when the final seeded tangent is representable.
+    return setprecision(BigFloat, 256) do
+        asymptotic(UTDKernels._faddeeva_widen_bigfloat(z_val))
+    end
 end
 
 function SpecialFunctions.erfcx(z::Complex{Dual{T,V,N}}) where {T,V,N}
@@ -118,15 +149,18 @@ function SpecialFunctions.erfc(z::Complex{Dual{T,V,N}}) where {T,V,N}
     scalar = real(z_val)
     two = oftype(scalar, 2)
     pi_value = oftype(scalar, π)
-    df_dz = -two / sqrt(pi_value) * exp(-z_val * z_val)
-
     p_re = partials(real(z))
     p_im = partials(imag(z))
-    dr = ntuple(i -> real(df_dz) * p_re[i] - imag(df_dz) * p_im[i], Val(N))
-    di = ntuple(i -> imag(df_dz) * p_re[i] + real(df_dz) * p_im[i], Val(N))
+    tangent = UTDKernels._faddeeva_scaled_gaussian(z_val, 0) do gaussian
+        derivative = (-two / sqrt(pi_value)) * gaussian
+        ntuple(Val(N)) do i
+            _erf_zero_seed(p_re[i]) && _erf_zero_seed(p_im[i]) && return zero(z_val)
+            return convert(typeof(z_val), derivative * complex(p_re[i], p_im[i]))
+        end
+    end
     return Complex(
-        Dual{T}(real(f_val), _shadow_output_partials(real(f_val), dr)),
-        Dual{T}(imag(f_val), _shadow_output_partials(imag(f_val), di)),
+        Dual{T}(real(f_val), _shadow_output_partials(real(f_val), map(real, tangent))),
+        Dual{T}(imag(f_val), _shadow_output_partials(imag(f_val), map(imag, tangent))),
     )
 end
 

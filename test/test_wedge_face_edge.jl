@@ -346,6 +346,134 @@ end
             end
         end
 
+        # The reflected term must scale each seed while it is still in the
+        # wide workspace. Here the derivative can overflow despite a finite
+        # primal and finite seeded lanes.
+        for z in (-26.6 + 0.0im, -26.6 + 0.1im)
+            seed_re, seed_im = (1e-130, 0.0, 0.0), (0.0, -1e-130, 0.0)
+            dual = complex(ForwardDiff.Dual{:erfcx_reflected_seeds}(real(z), seed_re...),
+                           ForwardDiff.Dual{:erfcx_reflected_seeds}(imag(z), seed_im...))
+            result = SpecialFunctions.erfcx(dual)
+            @test isfinite(ForwardDiff.value(real(result))) && isfinite(ForwardDiff.value(imag(result)))
+            for i in eachindex(seed_re)
+                expected = setprecision(BigFloat, 256) do
+                    w = -Complex{BigFloat}(z)
+                    fraction = w
+                    for level in 400:-1:1
+                        fraction = w + (level / big(2)) / fraction
+                    end
+                    reflected_derivative = 2w / (sqrt(BigFloat(pi)) * fraction) - 2 / sqrt(BigFloat(pi))
+                    seed = Complex{BigFloat}(seed_re[i], seed_im[i])
+                    ComplexF64((-4w * exp(w^2) + reflected_derivative) * seed)
+                end
+                actual = complex(ForwardDiff.partials(real(result))[i], ForwardDiff.partials(imag(result))[i])
+                @test actual ≈ expected rtol=8eps(Float64)
+            end
+        end
+
+        for (y, seed) in ((27.5, 1e300), (-28.0, 1e100), (11f0, 1f30))
+            dual = complex(ForwardDiff.Dual{:erfcx_damped_seeds}(zero(y), seed),
+                           ForwardDiff.Dual{:erfcx_damped_seeds}(y, zero(seed)))
+            actual = ForwardDiff.partials(imag(SpecialFunctions.erfcx(dual)))[1]
+            expected = setprecision(BigFloat, 256) do
+                h = BigFloat(y)
+                typeof(y)(2h * exp(-h^2) * BigFloat(seed))
+            end
+            @test isfinite(actual) && !iszero(actual)
+            @test actual ≈ expected rtol=8eps(typeof(y))
+        end
+
+        function exact_erfcx_series(z, terms)
+            square = z^2
+            term = z
+            erf_series = term
+            for n in 1:terms
+                term *= -square / n
+                erf_series += term / (2n + 1)
+            end
+            return exp(square) * (1 - 2erf_series / sqrt(BigFloat(pi)))
+        end
+
+        # Keep the imaginary derivative continuous across the imaginary
+        # axis, where a representable seeded tangent can depend on both a
+        # Gaussian and a component of 1/z smaller than a native float.
+        for (x, y, scale) in ((-1e-24, 8.0, 1.0), (1e-24, 8.0, 1.0),
+                              (1e-24, -8.0, 1.0), (-1e-322, 27.5, 1e100),
+                              (1e-322, 27.5, 1e100), (1e-322, -27.5, 1e100))
+            input = complex(ForwardDiff.Dual{:erfcx_axis_germ}(x, scale, 0.0),
+                            ForwardDiff.Dual{:erfcx_axis_germ}(y, 0.0, 0.0))
+            actual = SpecialFunctions.erfcx(input)
+            wanted = setprecision(BigFloat, 1024) do
+                z = complex(BigFloat(x), BigFloat(y))
+                # At these arguments the term ratio is below 1/5 well
+                # before the final term, which is negligible at 1024 bits.
+                sqrt_pi = sqrt(BigFloat(pi))
+                value = exact_erfcx_series(z, 4096)
+                ComplexF64((2z * value - 2 / sqrt_pi) * BigFloat(scale))
+            end
+            @test ForwardDiff.partials(real(actual))[1] ≈ real(wanted) rtol=2e-12
+            @test ForwardDiff.partials(imag(actual))[1] ≈ imag(wanted) rtol=2e-12
+            @test iszero(ForwardDiff.partials(real(actual))[2])
+            @test iszero(ForwardDiff.partials(imag(actual))[2])
+        end
+
+        # Near the direct-form cutoff a native subtraction can reverse
+        # the dominant Float16 second derivative. Round only after
+        # evaluating the cancellation and both nested seeds.
+        for T in (Float16, Float32), y_sign in (-1, 1)
+            x = T(2.4437904357910156e-5)
+            y = y_sign * prevfloat(T(8))
+            nested(v, seed) = ForwardDiff.Dual{:native_erfcx_outer}(
+                ForwardDiff.Dual{:native_erfcx_inner}(v, seed),
+                ForwardDiff.Dual{:native_erfcx_inner}(seed, zero(T)),
+            )
+            field = SpecialFunctions.erfcx(complex(nested(x, one(T)), nested(y, zero(T))))
+            native_primal = SpecialFunctions.erfcx(complex(x,y))
+            @test complex(ForwardDiff.value(ForwardDiff.value(real(field))),
+                          ForwardDiff.value(ForwardDiff.value(imag(field)))) === native_primal
+            d1, d2 = setprecision(BigFloat, 384) do
+                z = complex(BigFloat(x), BigFloat(y))
+                s = sqrt(BigFloat(pi))
+                value = exact_erfcx_series(z, 1024)
+                series_first = 2z * value - 2/s
+                series_second = 2value + 2z * series_first
+                Complex{T}(series_first), Complex{T}(series_second)
+            end
+            for (part, expected_first, expected_second) in ((real(field), real(d1), real(d2)),
+                                                           (imag(field), imag(d1), imag(d2)))
+                outer = ForwardDiff.partials(part)[1]
+                @test ForwardDiff.value(outer) ≈ expected_first rtol=4eps(T)
+                @test ForwardDiff.partials(outer)[1] ≈ expected_second rtol=4eps(T)
+            end
+        end
+
+        # A zero-valued outer seed can still carry an active inner seed.
+        mixed_curve(t, u) = SpecialFunctions.erfcx(complex(-26.6 + 1e-130 * t * u, oftype(t + u, 0.1)))
+        mixed = ForwardDiff.derivative(t -> ForwardDiff.derivative(u -> mixed_curve(t, u), zero(t)), 0.0)
+        expected = setprecision(BigFloat, 256) do
+            z = Complex{BigFloat}(-26.6, 0.1)
+            # The algebraic derivative times the seed rounds away at this scale.
+            ComplexF64(4z * exp(z^2) * BigFloat(1e-130))
+        end
+        @test mixed ≈ expected rtol=8eps(Float64)
+
+        for (z, magnitude) in ((0.4 + 0.8im, 0.7), (28.0 + 0.0im, 1e100), (0.0 + 26.65im, 1e-130))
+            seeds = (complex(magnitude), complex(0.0, -magnitude), 0.0 + 0.0im)
+            dual = complex(ForwardDiff.Dual{:erfc_gaussian_seeds}(real(z), map(real, seeds)...),
+                           ForwardDiff.Dual{:erfc_gaussian_seeds}(imag(z), map(imag, seeds)...))
+            result = SpecialFunctions.erfc(dual)
+            @test isequal(complex(ForwardDiff.value(real(result)), ForwardDiff.value(imag(result))),
+                          SpecialFunctions.erfc(z))
+            for i in eachindex(seeds)
+                expected = setprecision(BigFloat, 256) do
+                    w = Complex{BigFloat}(z)
+                    ComplexF64(-2 / sqrt(BigFloat(pi)) * exp(-w^2) * Complex{BigFloat}(seeds[i]))
+                end
+                actual = complex(ForwardDiff.partials(real(result))[i], ForwardDiff.partials(imag(result))[i])
+                @test actual ≈ expected rtol=8eps(Float64)
+            end
+        end
+
         # Off the transition ray z^2 overflows at huge |z| although the result is
         # representable: -1/(sqrt(pi)*z^2) = 1im/(2*sqrt(pi)*1e310) here. The value is
         # subnormal, so it carries about 43 bits.
