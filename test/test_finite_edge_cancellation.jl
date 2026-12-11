@@ -42,11 +42,16 @@ end
             @test reversed[j] ≈ -expected[j] rtol=16eps(typeof(k))
         end
     end
-    k, a = 0.05, 0.2
-    for order in 0:2, b in (a, 0.6)
-        moments(x) = finite_edge_fresnel_moments(a,x,k)[order+1]
-        derivative = complex(ForwardDiff.derivative(x -> real(moments(x)), b),
-                             ForwardDiff.derivative(x -> imag(moments(x)), b))
-        @test derivative ≈ b^order*cis(-k*b^2) rtol=16eps(Float64)
+    for (a,b,k) in ((0.2,0.2,0.05), (0.2,0.6,0.05), (1.434,nextfloat(1.434),1e14))
+        for order in 0:2
+            moments(x) = finite_edge_fresnel_moments(a,x,k)[order+1]
+            derivative = complex(ForwardDiff.derivative(x -> real(moments(x)), b),
+                                 ForwardDiff.derivative(x -> imag(moments(x)), b))
+            expected = setprecision(BigFloat, 192) do
+                t = BigFloat(b)
+                ComplexF64(t^order * cis(-BigFloat(k)*t^2))
+            end
+            @test derivative ≈ expected rtol=16eps(Float64)
+        end
     end
 end

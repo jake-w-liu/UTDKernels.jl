@@ -455,7 +455,15 @@ function finite_edge_fresnel_cs(z::Real)
     return sign_value * real(value), sign_value * imag(value)
 end
 
-@inline _finite_edge_quadratic_cis(k, x) = _cis_product(k, x, x)
+@inline function _finite_edge_quadratic_cis(k::Real, x::Real)
+    value = _cis_product(k, x, x)
+    _number_contains_ad(value) || return value
+    primal = complex(_primal_value(real(value)), _primal_value(imag(value)))
+    carrier = _finite_edge_quadratic_cis(_primal_value(k), _primal_value(x))
+    # Every Taylor coefficient of cis(phase) contains the same carrier.
+    # Rotate the whole jet without altering the phase derivative factors.
+    return carrier == primal ? value : (carrier / primal) * value
+end
 
 @inline function _finite_edge_quadratic_cis(k::T, x::T) where {T<:Union{Float32,Float64}}
     square = x*x
