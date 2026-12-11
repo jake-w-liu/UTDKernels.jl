@@ -255,7 +255,7 @@ function incident_cylindrical_wave(k::Real, rho::Real)
             cis(-wide[1]*wide[2])/sqrt(wide[2])
         end
     end
-    return UTDKernels._study_cis_finite_product(-k,rho,-phase) / sqrt(rho)
+    return UTDKernels._cis_finite_product(-k,rho,-phase) / sqrt(rho)
 end
 
 """

@@ -9,15 +9,6 @@
     return rem2pi(primal, RoundNearest) + (angle - primal)
 end
 
-# A finite product can have a large phase error. fma recovers its low part
-# exactly for two represented binary factors. The carrier retains AD partials.
-@inline function _study_cis_finite_product(a, b, product)
-    p = _primal_value(product)
-    correction = fma(oftype(p, _primal_value(a)), oftype(p, _primal_value(b)), -p)
-    carrier = cis(product)
-    return iszero(correction) ? carrier : carrier * cis(correction)
-end
-
 function _study_unit_direction2(a, b)
     length(a) == length(b) == 2 && all(x -> x isa Real && _number_isfinite(x), (a..., b...)) ||
         throw(ArgumentError("edge endpoints must contain two finite real coordinates"))

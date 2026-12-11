@@ -94,9 +94,40 @@ function _scalar_leaf_range(x::Real)
     return iszero(magnitude) ? (Inf,-Inf) : (log2(magnitude),log2(magnitude))
 end
 
-# A bounded unit phasor can remain representable when a product forming its
-# argument overflows. Keep the ordinary product/evaluator, recovering from the
-# original factors only when range or supported AD coefficients require it.
+# For a finite binary product, fma recovers the part lost to rounding. A
+# separate unit phasor applies that phase without adding it back to the high part.
+@inline function _cis_finite_product(a, b, product)
+    p = _primal_value(product)
+    correction = fma(oftype(p, _primal_value(a)), oftype(p, _primal_value(b)), -p)
+    carrier = cis(product)
+    return iszero(correction) ? carrier : carrier * cis(correction)
+end
+
+@inline function _cis_large_binary_product(values, ::Type{P}) where {P<:AbstractFloat}
+    # Float64 can represent every binary16/binary32 input exactly, including
+    # product residuals that a narrow intermediate could round to zero.
+    W = promote_type(P, Float64)
+    a, b = W(_primal_value(values[1])), W(_primal_value(values[2]))
+    ab = a * b
+    isfinite(ab) || return nothing
+    if length(values) == 2
+        return Complex{P}(_cis_finite_product(a,b,ab))
+    end
+    c = W(_primal_value(values[3]))
+    # (a*b)*c = ab*c + fma(a,b,-ab)*c. Factor the phasor into these
+    # two exact products, retaining the low parts of both multiplications.
+    high = ab * c
+    isfinite(high) && abs(ab) >= ldexp(floatmin(W),precision(W)+2) || return nothing
+    low_ab = fma(a,b,-ab)
+    carrier = _cis_finite_product(ab,c,high)
+    if !iszero(low_ab)
+        carrier *= _cis_finite_product(low_ab,c,low_ab*c)
+    end
+    return Complex{P}(carrier)
+end
+
+# Keep the ordinary evaluator while product roundoff is below sqrt(eps) in
+# radians. Restore the represented factors for larger or out-of-range phases.
 function _cis_product(first::Real, second::Real, rest::Real...)
     values=(float(first),float(second),float.(rest)...)
     all(_number_isfinite,values) || throw(DomainError(values,"wave phase factors must be finite"))
@@ -104,7 +135,8 @@ function _cis_product(first::Real, second::Real, rest::Real...)
     lost_nonzero=_primal_iszero(phase) && all(v->!_primal_iszero(v),values)
     ad_range_risk=false
     ad_work_bits=0
-    if any(_number_contains_ad,values)
+    differentiated = any(_number_contains_ad,values)
+    if differentiated
         R=promote_type((typeof(float(_primal_value(v))) for v in values)...)
         ranges=_scalar_leaf_range.(values)
         low=minimum(Base.first,ranges);high=maximum(Base.last,ranges)
@@ -118,8 +150,16 @@ function _cis_product(first::Real, second::Real, rest::Real...)
         ad_work_bits=2stored+length(values)*span+64*(1+maximum(_shadow_ad_depth,values))
     end
     if _number_isfinite(phase) && !lost_nonzero && !ad_range_risk
-        result=exp(im*phase)
-        _number_isfinite(result) && return result
+        p = _primal_value(phase)
+        if length(values) > 3 || abs(p) <= inv(sqrt(eps(one(p))))
+            result=exp(im*phase)
+            _number_isfinite(result) && return result
+        elseif !differentiated || p isa BigFloat
+            carrier = _cis_large_binary_product(values, typeof(p))
+            if carrier !== nothing
+                return differentiated ? carrier * exp(im*(phase-p)) : carrier
+            end
+        end
     end
     R=_shadow_binary_type(values...)
     C=typeof(complex(sum(zero(v) for v in values)))

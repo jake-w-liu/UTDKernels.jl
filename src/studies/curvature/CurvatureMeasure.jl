@@ -176,7 +176,7 @@ function _polygon_alias_harmonic(order, z::Union{Float16,Float32,Float64}, phi::
     bearing = Float64(phi)
     phase = m * bearing
     isfinite(phase) || return curvature_continuum_harmonic(m,Float64(z),bearing)
-    carrier = UTDKernels._study_cis_finite_product(m,bearing,phase)
+    carrier = UTDKernels._cis_finite_product(m,bearing,phase)
     return (2pi * besselj(m,Float64(z))) * UTDKernels._curvature_quarter_turn(m,bearing) * carrier
 end
 

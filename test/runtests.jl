@@ -42,6 +42,7 @@ using Test
     include("test_shadow_real_ad.jl")
     include("test_zero_partial_carriers.jl")
     include("test_study_domains.jl")
+    include("test_large_finite_carrier.jl")
     include("test_cartesian_geometry.jl")
     include("test_monostatic_domains.jl")
     include("test_null_baselines.jl")
