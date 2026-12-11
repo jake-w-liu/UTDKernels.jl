@@ -16,6 +16,7 @@ different canonical model.
 """
 
 using SpecialFunctions: erfcx
+using QuadGK: gauss
 
 const _FINITE_EDGE_CANCELLATION_THRESHOLD = 1.0e-5
 
@@ -411,13 +412,31 @@ function finite_edge_fresnel_cs(z::Real)
     _finite_edge_validate_coordinate(z, "Fresnel coordinate z")
     zf = float(z)
     primal = _primal_value(zf)
-    if iszero(primal)
-        # The local first-order jet is C(z)=z+O(z^5), S(z)=O(z^3).
-        return zf, zero(zf)
+    pi_value = _finite_edge_pi(zf)
+    if abs(primal) <= one(primal) / 4
+        # Integrate the sine and cosine Taylor series term by term. This
+        # avoids subtracting nearly equal quantities in the erfcx formula and
+        # keeps the higher derivatives at the origin.
+        phase = (pi_value / 2) * zf^2
+        factor = -phase^2
+        cos_term = sin_term = one(zf)
+        C, S = one(zf), one(zf) / 3
+        tolerance = eps(one(primal))
+        minimum_steps = cld(_shadow_ad_depth(zf), 4)
+        m = 0
+        while true
+            m += 1
+            cos_term *= factor / ((2m-1) * (2m))
+            sin_term *= factor / ((2m) * (2m+1))
+            C += cos_term / (4m+1)
+            S += sin_term / (4m+3)
+            m >= minimum_steps &&
+                max(abs(_primal_value(cos_term)), abs(_primal_value(sin_term))) <= tolerance && break
+        end
+        return zf * C, (zf * phase) * S
     end
     sign_value = primal < zero(primal) ? -one(zf) : one(zf)
     az = sign_value * zf
-    pi_value = _finite_edge_pi(zf)
     one_value = one(zf)
     alpha = complex(one_value, -one_value) * sqrt(pi_value) / 2
     argument = alpha * az
@@ -431,10 +450,50 @@ function finite_edge_fresnel_cs(z::Real)
         ))
     end
     prefactor = complex(one_value, one_value) / 2
-    value = prefactor *
-            (one_value - exp(im * pi_value * az^2 / 2) * scaled)
+    value = prefactor * (one_value - _cis_product(pi_value / 2, az, az) * scaled)
     _finite_edge_checked(value, "finite-edge Fresnel integral")
     return sign_value * real(value), sign_value * imag(value)
+end
+
+@inline _finite_edge_quadratic_cis(k, x) = _cis_product(k, x, x)
+
+@inline function _finite_edge_quadratic_cis(k::T, x::T) where {T<:Union{Float32,Float64}}
+    square = x*x
+    phase = k*square
+    if isfinite(phase) && abs(phase) > one(T)
+        # Keep the rounding residuals in both products. On a short interval
+        # the phase variation can be small despite a very large carrier.
+        residual = fma(k, fma(x, x, -square), fma(k, square, -phase))
+        return cis(phase) * cis(residual)
+    end
+    return _cis_product(k, x, x)
+end
+
+function _finite_edge_local_moments(a, b, k, a_scaled, width_scaled)
+    width = b - a
+    R = typeof(_primal_value(width_scaled))
+    depth = max(_shadow_ad_depth(a), _shadow_ad_depth(b), _shadow_ad_depth(k))
+    nodes, weights = if R === BigFloat
+        gauss(R, max(16, cld(precision(_primal_value(width_scaled)), 4)) + depth)
+    else
+        _cached_gauss_legendre_rule(16 + depth)
+    end
+    J0 = J2 = complex(zero(width_scaled))
+    for j in eachindex(nodes, weights)
+        u = (one(R) + R(nodes[j])) / 2
+        weight = R(weights[j]) / 2
+        t = a + width * u
+        offset = width_scaled * u
+        term = weight * cis(-offset * (2a_scaled + offset))
+        J0 += term
+        J2 += term * t^2
+    end
+
+    half_difference = width_scaled * (a_scaled + width_scaled / 2)
+    midpoint = a/2 + b/2
+    phase = _finite_edge_quadratic_cis(-k, a)
+    J1 = midpoint * cis(-half_difference) * _sin_over_argument(half_difference)
+    return (width * J0) * phase, (width * J1) * phase, (width * J2) * phase
 end
 
 """
@@ -446,13 +505,29 @@ function finite_edge_fresnel_moments(t_a::Real, t_b::Real, k::Real)
     _finite_edge_validate_coordinate(t_a, "lower phase coordinate t_a")
     _finite_edge_validate_coordinate(t_b, "upper phase coordinate t_b")
     _finite_edge_validate_wavenumber(k)
+    t_a, t_b, k = promote(float(t_a), float(t_b), float(k))
+    if _primal_value(t_b) < _primal_value(t_a)
+        return map(-, finite_edge_fresnel_moments(t_b, t_a, k))
+    end
+    root_k = sqrt(k)
+    a_scaled, b_scaled = root_k * t_a, root_k * t_b
+    width_scaled = root_k * (t_b - t_a)
+    phase_bound = abs(width_scaled) * max(abs(a_scaled), abs(b_scaled))
+    if _primal_value(phase_bound) <= 1/4
+        # At most half a radian of phase variation across the interval. Use
+        # a local quadrature for the even moments and the sinc identity for
+        # the odd moment. Neither subtracts two nearly equal antiderivatives.
+        moments = _finite_edge_local_moments(t_a, t_b, k, a_scaled, width_scaled)
+        foreach(value -> _finite_edge_checked(value, "finite-edge Fresnel moment"), moments)
+        return moments
+    end
     pi_value = _finite_edge_pi(k)
-    scale = sqrt(2 * k / pi_value)
+    scale = root_k * sqrt(2 / pi_value)
     u_a = scale * t_a
     u_b = scale * t_b
     C_a, S_a = finite_edge_fresnel_cs(u_a)
     C_b, S_b = finite_edge_fresnel_cs(u_b)
-    J0 = sqrt(pi_value / (2 * k)) * ((C_b - C_a) - im * (S_b - S_a))
+    J0 = (((C_b - C_a) - im * (S_b - S_a)) * sqrt(pi_value / 2)) / root_k
     e_a = exp(-im * k * t_a^2)
     e_b = exp(-im * k * t_b^2)
     J1 = (e_a - e_b) / (2im * k)

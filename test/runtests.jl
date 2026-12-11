@@ -6,6 +6,7 @@ using Test
     include("test_moderate_real_transition.jl")
     include("test_real_transition_ad.jl")
     include("test_finite_edge.jl")
+    include("test_finite_edge_cancellation.jl")
     include("test_wedge_face_edge.jl")
     include("test_face_edge_types.jl")
     include("test_finite_range_regressions.jl")
