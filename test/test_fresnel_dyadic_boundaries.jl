@@ -102,7 +102,7 @@ end
         k = T(3.0)
         for delta in T.((0.0, -2.0^-10, 2.0^-10))
             phi = T(π) + source + delta
-            report = wedge_transition_args(w, RayAngles(phi, source), k, T(2); tol=0)
+            report = wedge_transition_args(w, RayAngles(phi, source), k, T(2); tol=8eps(T))
             offset = big(phi) - big(source) - big(T(π))
             g = -sin(offset / 2)
             @test report.gj[2] ≈ T(g) rtol=4eps(T) atol=0

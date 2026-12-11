@@ -91,7 +91,7 @@ function wedge_transition_args(
     regimes = ntuple(4) do j
         g = gj_vals[j]
         g_primal = _primal_value(g)
-        if iszero(g_primal) || abs(g_primal) < effective_tol_primal
+        if abs(g_primal) < effective_tol_primal
             :transition
         elseif g_primal > zero(g_primal)
             :lit
