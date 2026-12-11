@@ -2,6 +2,44 @@
 Regime detection: classify observation points as lit, shadow, or transition.
 """
 
+function _regime_signed_coordinate(u::Real)
+    g = cos(u / 2)
+    abs(_primal_value(g)) > 0.25 && return g
+    # The nearest-integer KP branches put |u| ≤ 3π. Near any zero of
+    # cos(u/2), use the signed offset from the represented angular boundary.
+    pi_local = _typed_pi(u)
+    third = abs(_primal_value(u)) > 2pi_local
+    side = sign(_primal_value(u))
+    centre = side * (third ? 3pi_local : pi_local)
+    return (third ? side : -side) * sin((u - centre) / 2)
+end
+
+function _regime_argument(k, L, g)
+    _scalar_exact_zero(g) && return zero(k) * zero(L) * zero(g)
+    if L isa Real && isinf(_primal_value(L))
+        _primal_iszero(g) && throw(DomainError(g,
+            "the infinite-distance argument has no angular derivative at the boundary"))
+        k isa Real && return k * L
+        imag_part = _scalar_exact_zero(imag(k)) ? zero(imag(k)) : imag(k) * L
+        return complex(real(k) * L, imag_part)
+    end
+    scale = float(k) * float(L)
+    a = 2g^2
+    value = scale * a
+    R = typeof(float(_primal_value(real(value))))
+    if _number_isfinite(value) && _primal_value(abs(scale)) >= floatmin(R) &&
+       _primal_value(abs(a)) >= floatmin(R) && _primal_value(abs(value)) >= floatmin(R)
+        return value
+    end
+    # k*L or g² can individually overflow or underflow even when their
+    # product is representable. Preserve complex phase and live AD components.
+    return setprecision(BigFloat, max(192, 4precision(R) + 32)) do
+        gw = _faddeeva_widen_bigfloat(g)
+        wide = _faddeeva_widen_bigfloat(k) * _faddeeva_widen_bigfloat(L) * (2gw^2)
+        convert(typeof(value), wide)
+    end
+end
+
 """
     wedge_transition_args(wedge, ang, k, L; tol=nothing) -> NamedTuple
 
@@ -43,17 +81,17 @@ function wedge_transition_args(
     gj_vals = ntuple(4) do j
         Nj = terms.Nj[j]
         bj = terms.beta[j]
-        cos((2 * n * π * Nj - bj) / 2)
+        _regime_signed_coordinate(2 * n * π * Nj - bj)
     end
 
     Xj_vals = ntuple(4) do j
-        k * L * terms.aj[j]
+        _regime_argument(k, L, gj_vals[j])
     end
 
     regimes = ntuple(4) do j
         g = gj_vals[j]
         g_primal = _primal_value(g)
-        if abs(g_primal) < effective_tol_primal
+        if iszero(g_primal) || abs(g_primal) < effective_tol_primal
             :transition
         elseif g_primal > zero(g_primal)
             :lit

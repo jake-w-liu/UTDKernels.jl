@@ -33,7 +33,8 @@ round.(weights, digits=6)
 
 Coordinates must be finite. The real correlation must satisfy
 ``|\rho|<1``. At exactly zero correlation, the evaluator returns the product
-without quadrature.
+without quadrature. Its derivative with respect to correlation is
+``\exp[-i(\xi^2+\eta^2)/2]/(2\pi)`` there.
 
 ## Adaptive and fixed evaluation
 
@@ -48,9 +49,10 @@ returns those mutable vectors from a public API. The grazing continuation keeps
 its narrower existing `1:256` order contract even though both families share
 the cache.
 
-Fixed quadrature is useful for deterministic bulk evaluation and supports
-ForwardDiff on a smooth branch. Adaptive quadrature is the certified default,
-especially as ``|\rho|`` approaches one. A fixed order should be checked
+Both rules support ForwardDiff on a smooth branch. The fixed rule provides
+deterministic bulk evaluation. Adaptive quadrature is the certified default,
+especially as ``|\rho|`` approaches one. Its error estimate controls the
+transition value. A fixed order should be checked
 against the adaptive result for the intended coordinate and correlation range.
 
 ## Four mechanism weights

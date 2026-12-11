@@ -28,6 +28,44 @@ end
     complex(ldexp(real(z), exponent), ldexp(imag(z), exponent))
 @inline _max_component(z::Number) = max(abs(real(z)), abs(imag(z)))
 
+function _wedge_propagation_phase(k::Real, s::Real)
+    k0, s0 = promote(float(_primal_value(k)), float(_primal_value(s)))
+    high = -k0 * s0
+    if k0 isa Union{Float16,Float32,Float64} && isfinite(high)
+        low = fma(-k0, s0, -high)
+        if !iszero(low)
+            # The two floating-point arguments sum to the full represented
+            # product. Reduce each before multiplying their unit phasors.
+            target = cis(high) * cis(low)
+            if !_number_contains_ad(k) && !_number_contains_ad(s)
+                return target
+            end
+            germ = _cis_product(-k, s)
+            centre = complex(_primal_value(real(germ)), _primal_value(imag(germ)))
+            return centre == target ? germ : germ * (target / centre)
+        end
+    end
+    return _cis_product(-k, s)
+end
+
+function _wedge_gain_scale(imag_k::T, s::T) where {T<:AbstractFloat}
+    iszero(imag_k) && return (one(T), 0)
+    gain = imag_k * s
+    # Beyond this range no two binary amplitudes and straight-edge spreading
+    # factor can compensate the gain. Keep zero input channels exactly zero.
+    range = log(floatmax(T))
+    gain > 8range && return (T(Inf), 0)
+    gain < -8range && return (zero(T), 0)
+    residual = fma(imag_k, s, -gain)
+    if abs(gain) < range / 2
+        return frexp(exp(gain) * exp(residual))
+    end
+    # Evaluate the exponential on a normal range; keep its binary exponent
+    # separate until the input amplitudes and spreading have been combined.
+    mantissa, exponent = frexp(exp(gain / 8))
+    return (mantissa^8 * exp(residual), 8exponent)
+end
+
 function _spreading_binary_scale(s::T, sp::T) where {T<:AbstractFloat}
     isinf(sp) && return frexp(inv(sqrt(s)))
     if sp >= s
@@ -120,31 +158,22 @@ function pec_wedge_apply_sh(
         )
     end
 
-    phase = -im * k * s
-    _number_isfinite(phase) || throw(DomainError(
-        (k, s),
-        "propagation phase -im*k*s is non-finite",
-    ))
-    phase_factor = exp(phase)
-    if k isa Real
-        T = promote_type(typeof(float(s)), typeof(float(sp)))
-        if T in (Float16, Float32, Float64)
-            s_eval, sp_eval = promote(float(s), float(sp))
-            A_mantissa, A_exponent = _spreading_binary_scale(s_eval, sp_eval)
-            Es_d = _scaled_field_product(
-                Ds, Es_i, phase_factor, A_mantissa, A_exponent,
-            )
-            Eh_d = _scaled_field_product(
-                Dh, Eh_i, phase_factor, A_mantissa, A_exponent,
-            )
-            if Es_d !== nothing && Eh_d !== nothing
-                return _checked_coefficients(Es_d, Eh_d)
-            end
+    phase_factor = _wedge_propagation_phase(real(k), s)
+    imag_k, s_eval, sp_eval = promote(float(imag(k)), float(s), float(sp))
+    if s_eval isa Union{Float16,Float32,Float64}
+        A_mantissa, A_exponent = _spreading_binary_scale(s_eval, sp_eval)
+        gain_mantissa, gain_exponent = _wedge_gain_scale(imag_k, s_eval)
+        mantissa = A_mantissa * gain_mantissa
+        exponent = A_exponent + gain_exponent
+        Es_d = _scaled_field_product(Ds, Es_i, phase_factor, mantissa, exponent)
+        Eh_d = _scaled_field_product(Dh, Eh_i, phase_factor, mantissa, exponent)
+        if Es_d !== nothing && Eh_d !== nothing
+            return _checked_coefficients(Es_d, Eh_d)
         end
     end
 
     A = spreading_factor(s, sp)
-    factor = A * phase_factor
+    factor = A * phase_factor * exp(imag_k * s_eval)
     _number_isfinite(factor) || throw(DomainError(
         (k, s, sp),
         "propagation factor is non-finite at the requested parameters",

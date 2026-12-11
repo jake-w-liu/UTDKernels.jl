@@ -113,9 +113,6 @@ local_bias_series(delta::Real) = UTDKernels._curvature_local_bias_series(delta)
 Integral `int_0^{2pi} exp(i m theta) exp[-i z cos(theta-phi)] d theta`.
 The phase parameters `z` and `phi` must be finite.
 """
-# Python (-1j)**m; Complex{Int} negative powers are not defined in Julia.
-neg_im_power(m::Integer) = (-1.0im)^m
-
 function continuum_harmonic(m::Integer, z::Real, phi::Real)
     zf, pf = _finite_phase(z, phi)
     return curvature_continuum_harmonic(m, zf, pf)
@@ -138,6 +135,7 @@ function polygon_measure_sum(N::Integer, m::Integer, z::Real, phi::Real)
     N < 3 && throw(ArgumentError("N must be at least 3"))
     N=Int(N)
     zf, pf = _finite_phase(z, phi)
+    pf = UTDKernels._study_reduced_angle(pf)
     delta = 2 * pi / N
     mode=oftype(delta,_discrete_harmonic(N,m))
     acc = zero(complex(zf+pf+delta))
@@ -159,13 +157,27 @@ function polygon_alias_sum(N::Integer, m::Integer, z::Real, phi::Real; ell_max::
     N=Int(N)
     ell_max=Int(ell_max)
     zf, pf = _finite_phase(z, phi)
-    total = 0.0 + 0.0im
     mode=_discrete_harmonic(N,m)
-    @inbounds for ell in (-ell_max):ell_max
-        order = widemul(ell,N)-mode
-        total += neg_im_power(order) * besselj(order, zf) * exp(-im * order * pf)
+    # Group the continuum harmonics having the same sampled mode.
+    total = 0.0 + 0.0im
+    for ell in (-ell_max):ell_max
+        order = mode - widemul(ell,N)
+        total += _polygon_alias_harmonic(order,zf,pf)
     end
-    return 2 * pi * total
+    return total
+end
+
+_polygon_alias_harmonic(order,z,phi) = curvature_continuum_harmonic(order,z,phi)
+
+function _polygon_alias_harmonic(order, z::Union{Float16,Float32,Float64}, phi::Union{Float16,Float32,Float64})
+    # Every supported AMOS integer order is exactly representable in Float64.
+    # Only an overflowing product requires the arbitrary-precision phase route.
+    m = UTDKernels._curvature_backend_order(order, Float64)
+    bearing = Float64(phi)
+    phase = m * bearing
+    isfinite(phase) || return curvature_continuum_harmonic(m,Float64(z),bearing)
+    carrier = UTDKernels._study_cis_finite_product(m,bearing,phase)
+    return (2pi * besselj(m,Float64(z))) * UTDKernels._curvature_quarter_turn(m,bearing) * carrier
 end
 
 """
@@ -244,6 +256,7 @@ end
 function smooth_polygon_sum(N::Integer, z::Real, phi::Real)
     N < 3 && throw(ArgumentError("N must be at least 3"))
     zf, pf = _finite_phase(z, phi)
+    pf = UTDKernels._study_reduced_angle(pf)
     delta = 2 * pi / N
     acc = 0.0 + 0.0im
     @inbounds for j in 0:(N - 1)
@@ -340,6 +353,7 @@ Centered nonuniform curvature sum for `smooth_amplitude`.
 """
 function nonuniform_measure_sum(N::Integer, z::Real, phi::Real; debias::Bool=true)
     zf, pf = _finite_phase(z, phi)
+    pf = UTDKernels._study_reduced_angle(pf)
     delta, theta = nonuniform_turning_partition(N)
     amplitudes = Vector{typeof(complex(zf + pf + first(theta)))}(undef, length(theta))
     @inbounds for j in eachindex(delta)

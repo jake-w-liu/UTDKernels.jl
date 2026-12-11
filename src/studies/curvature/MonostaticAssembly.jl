@@ -133,7 +133,15 @@ function monostatic_seam_geometry(
         # Exterior wedge bisector: the face rays from the vertex are -tin and
         # +tout; their sum points into the material, so its negative is the
         # outward bisector.
-        bx, by = UTDKernels._study_unit_direction2(tout,tin)
+        bx, by = if dot_e >= 0
+            # Rotate the mean tangent clockwise. Subtracting nearly parallel
+            # unit tangents would amplify their rounding error by 1/delta.
+            tx, ty = tin[1] + tout[1], tin[2] + tout[2]
+            length_t = hypot(tx, ty)
+            (ty / length_t, -tx / length_t)
+        else
+            UTDKernels._study_unit_direction2(tout,tin)
+        end
         rho = UTDKernels._study_distance2((vx,vy),observer)
         isfinite(rho) && rho > 0 || throw(ArgumentError(
             "observer range must be positive and finite in the active numeric type"))
@@ -247,7 +255,7 @@ function incident_cylindrical_wave(k::Real, rho::Real)
             cis(-wide[1]*wide[2])/sqrt(wide[2])
         end
     end
-    return cis(-phase) / sqrt(rho)
+    return UTDKernels._study_cis_finite_product(-k,rho,-phase) / sqrt(rho)
 end
 
 """
@@ -326,20 +334,14 @@ function monostatic_continuum_integrand(R::Real, d::Real, phi_obs::Real, k::Real
         throw(ArgumentError("R, d, phi_obs, and k must be finite"))
     R > 0 && d > R && k > 0 ||
         throw(ArgumentError("require R > 0, d > R, and k > 0"))
+    bearing = UTDKernels._study_reduced_angle(phi_obs)
     return function (theta)
         theta=float(theta)
         UTDKernels._number_isfinite(theta) || throw(ArgumentError("boundary angle must be finite"))
         # Scale the law of cosines before forming its squares. The positive
         # radial gap is retained even when d and R are adjacent numbers.
-        difference=theta-phi_obs
-        sine=if UTDKernels._number_isfinite(difference)
-            sin(difference/2)
-        else
-            values=promote(float(theta),float(phi_obs),0.0)
-            _monostatic_reference_wide(Base.front(values)) do angles
-                sin((angles[1]-angles[2])/2)
-            end
-        end
+        difference = UTDKernels._study_reduced_angle(theta) - bearing
+        sine = sin(difference/2)
         rho = d*hypot((d-R)/d,2sqrt(R/d)*sine)
         isfinite(rho) && rho>0 || throw(DomainError(rho,
             "source-boundary range must be positive and finite"))
@@ -498,7 +500,7 @@ function _cylinder_line_series(args,bc,order)
     k,a,rho,theta,d_src,theta_src=args
     ka=k*a
     acc=zero(complex(k))
-    angle=theta-theta_src
+    angle=UTDKernels._study_reduced_angle(theta)-UTDKernels._study_reduced_angle(theta_src)
     for m in 0:order
         Jm = besselj(m, ka)
         Ym = bessely(m, ka)

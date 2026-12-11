@@ -8,8 +8,7 @@ Diagnostic utilities for inspecting intermediate UTD quantities.
 Print a diagnostic summary of all four KP terms for debugging.
 """
 function inspect_kp_terms(wedge::Wedge, ang::RayAngles, k::Number, L::Number)
-    k = _validate_wavenumber(k)
-    _validate_effective_L(L)
+    report = wedge_transition_args(wedge, ang, k, L)
     n = wedge_n(wedge)
     phi, phip, _ = _effective_angles_for_kp(wedge, ang)
     terms = kp_four_terms(phi, phip, n)
@@ -21,8 +20,8 @@ function inspect_kp_terms(wedge::Wedge, ang::RayAngles, k::Number, L::Number)
     for j in 1:4
         psi = terms.psi[j]
         Nj  = terms.Nj[j]
-        aj  = terms.aj[j]
-        Xj  = k * L * aj
+        aj  = 2 * report.gj[j]^2
+        Xj  = report.Xj[j]
         Fj  = F_utd(Xj)
         println("Term $j: ψ=$(round(psi, digits=4)), N=$Nj, " *
                 "a=$(round(aj, digits=6)), X=$(round(Xj, digits=6)), " *

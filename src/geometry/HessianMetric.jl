@@ -278,10 +278,32 @@ function hessian_transition_argument(
     (isfinite(k_primal) && k_primal > zero(k_primal)) || throw(DomainError(
         k, "k must be finite and positive",
     ))
-    coordinate = hessian_transition_coordinate(delta, H, g)
-    k_value, coordinate_value = promote(float(k), coordinate)
-    scaled_coordinate = coordinate_value * sqrt(k_value) / sqrt(2one(k_value))
-    return scaled_coordinate * scaled_coordinate
+    isfinite(_primal_value(delta)) || throw(DomainError(delta, "delta must be finite"))
+    dual_norm, scale = _hessian_scaled_dual_norm(H, g)
+    return _hessian_argument_from_factors(promote(float(k), float(delta), dual_norm,
+                                                   zero(dual_norm) + scale)...)
+end
+
+@inline function _hessian_argument_from_factors(k::T, delta::T, q::T, scale::T) where {T<:AbstractFloat}
+    iszero(delta) && return zero(T)
+    mk, ek = frexp(k)
+    md, ed = frexp(delta)
+    mq, eq = frexp(q)
+    ms, es = frexp(scale)
+    # The signed coordinate itself can overflow even when k times its square
+    # is representable. Apply the net exponent only to the final argument.
+    return ldexp((mk / 2) * (md / (mq * ms))^2, ek + 2 * (ed - eq - es))
+end
+
+@inline function _hessian_argument_from_factors(k, delta, q, scale)
+    coordinate = _hessian_scaled_ratio(delta, q, scale)
+    value = (coordinate * (sqrt(k) / sqrt(2one(k))))^2
+    _number_isfinite(value) && return value
+    bits = max(256, 2precision(float(_primal_value(k))) + 64)
+    return setprecision(BigFloat, bits) do
+        kw, dw, qw, sw = _faddeeva_widen_bigfloat.((k, delta, q, scale))
+        convert(typeof(value), (kw / 2) * (dw / (qw * sw))^2)
+    end
 end
 
 """
@@ -289,8 +311,8 @@ end
 
 Return the directional harmonic projection
 `(cos(beta)^2/R1 + sin(beta)^2/R2)^(-1)` of two positive finite principal
-effective distances. The ratio-ordered form avoids intermediate radius
-products and preserves the promoted input type.
+effective distances. The weighted reciprocal square roots avoid intermediate
+radius products and preserve the promoted input type.
 """
 function directional_effective_L(R1::Real, R2::Real, beta::Real)
     first_radius, second_radius, angle = promote(
@@ -305,13 +327,8 @@ function directional_effective_L(R1::Real, R2::Real, beta::Real)
         throw(DomainError(R2, "R2 must be finite and positive"))
     isfinite(angle_primal) || throw(DomainError(beta, "beta must be finite"))
 
-    first_radius == second_radius && return first_radius
-    cosine_squared = cos(angle)^2
-    sine_squared = sin(angle)^2
-    if first_primal <= second_primal
-        return first_radius /
-               (cosine_squared + sine_squared * (first_radius / second_radius))
-    end
-    return second_radius /
-           (sine_squared + cosine_squared * (second_radius / first_radius))
+    _number_isequal_all(first_radius, second_radius) && return first_radius
+    sine, cosine = sincos(angle)
+    inverse_root = hypot(cosine / sqrt(first_radius), sine / sqrt(second_radius))
+    return inv(inverse_root)^2
 end

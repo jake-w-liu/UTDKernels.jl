@@ -105,38 +105,68 @@ _to_wedge(iw::ImpedanceWedge) = Wedge(iw.alpha)
 @inline _fresnel_cos(psi::Number) = cos(psi)
 
 @inline function _fresnel_cos(psi::Real)
-    s = sin(psi)
-    c = cos(psi)
-    abs(_primal_value(c)) >= abs(_primal_value(s)) && return c
-
-    # Near an odd multiple of π/2, form cosine as a sine of the small local
-    # offset. This makes cos(±π/2) exactly zero in the input precision and
-    # avoids a library-constant residual dominating epsilon-near-zero media.
     psi0 = _primal_value(psi)
-    T = typeof(float(psi0))
-    πT = T(π)
-    q = try
-        round(Int, (psi0 - πT / 2) / πT)
-    catch err
-        (err isa InexactError || err isa OverflowError) || rethrow()
-        return c
+    halfpi = _typed_pi(psi0) / 2
+    if abs(psi0) == halfpi || abs(psi0) == 3halfpi
+        # A represented normal in the two wedge faces' angular interval is
+        # exact. Keep its local derivatives, including at the negative normals.
+        return -sign(sin(psi0)) * sin(psi - (zero(psi) + psi0))
     end
-    centre0 = (T(q) + T(0.5)) * πT
-    delta = psi - (zero(psi) + centre0)
-    return iseven(q) ? -sin(delta) : sin(delta)
+    # libm reduces arbitrary finite angles against the full precision of π.
+    return cos(psi)
 end
 
 @inline function _fresnel_eta(psi::Number, eps_r::Number)
     sin_psi = sin(psi)
     cos_psi = _fresnel_cos(psi)
+    contrast = eps_r - one(sin_psi)
     # Choose the algebraic form that avoids subtracting two nearly equal O(1)
     # quantities in the active angular regime.
     radicand = if abs(cos_psi) <= abs(sin_psi)
         eps_r - cos_psi^2
     else
-        (eps_r - one(eps_r)) + sin_psi^2
+        contrast + sin_psi^2
     end
-    return sin_psi, radiation_sqrt(radicand)
+    return sin_psi, radiation_sqrt(radicand), contrast
+end
+
+# Rationalize the smaller of the two sums when cancellation dominates.
+# (u-η)(u+η) is the dielectric contrast times a polarization-specific factor.
+@inline function _fresnel_ratio(factor, u, eta, contrast)
+    numerator, denominator = u - eta, u + eta
+    num_abs, den_abs = abs(numerator), abs(denominator)
+    if num_abs < den_abs / 32
+        return (contrast / denominator) * (factor() / denominator)
+    elseif den_abs < num_abs / 32
+        return (numerator / contrast) * (numerator / factor())
+    end
+    return numerator / denominator
+end
+
+@inline function _fresnel_tm_factor(psi, eps_r, sin_psi, contrast)
+    # ε sin²ψ - cos²ψ = (ε-1)sin²ψ - cos(2ψ). The latter expression
+    # resolves the simultaneous weak-contrast and Brewster limit.
+    twice_psi = 2 * float(psi)
+    cos_twice = if _number_isfinite(twice_psi)
+        cos(twice_psi)
+    else
+        c = cos(psi)
+        (c - sin_psi) * (c + sin_psi)
+    end
+    material_term = contrast * sin_psi^2
+    factor = material_term - cos_twice
+    R = typeof(float(real(factor)))
+    if psi isa Union{Float16,Float32,Float64} && R <: Union{Float16,Float32,Float64} &&
+       abs(factor) < sqrt(eps(R)) * max(abs(material_term), abs(cos_twice))
+        # At the Brewster zero, even the factored numerator can subtract
+        # two equal rounded values. Resolve this rare case from the inputs.
+        return setprecision(BigFloat, 4precision(R) + 32) do
+            angle = BigFloat(psi)
+            wide_contrast = big(eps_r) - 1
+            convert(typeof(factor), wide_contrast * sin(angle)^2 - cos(2angle))
+        end
+    end
+    return factor
 end
 
 """
@@ -156,9 +186,11 @@ For a lossless negative-real radicand, the square root uses the passive
 function fresnel_te(psi::Number, eps_r::Number)
     _validate_finite_number(psi, "grazing angle psi")
     _validate_finite_number(eps_r, "relative permittivity")
-    eps_r == one(eps_r) && return zero(safe_sqrt(eps_r))
-    sin_psi, eta = _fresnel_eta(psi, eps_r)
-    result = (sin_psi - eta) / (sin_psi + eta)
+    _scalar_exact_zero(eps_r - one(eps_r)) && return zero(safe_sqrt(eps_r))
+    sin_psi, eta, contrast = _fresnel_eta(psi, eps_r)
+    result = _fresnel_ratio(sin_psi, eta, contrast) do
+        -one(contrast)
+    end
     _number_isfinite(result) || throw(DomainError(
         (psi, eps_r),
         "TE Fresnel coefficient is non-finite at the requested parameters",
@@ -183,9 +215,11 @@ For a lossless negative-real radicand, the square root uses the passive
 function fresnel_tm(psi::Number, eps_r::Number)
     _validate_finite_number(psi, "grazing angle psi")
     _validate_finite_number(eps_r, "relative permittivity")
-    eps_r == one(eps_r) && return zero(safe_sqrt(eps_r))
-    sin_psi, eta = _fresnel_eta(psi, eps_r)
-    result = (eps_r * sin_psi - eta) / (eps_r * sin_psi + eta)
+    _scalar_exact_zero(eps_r - one(eps_r)) && return zero(safe_sqrt(eps_r))
+    sin_psi, eta, contrast = _fresnel_eta(psi, eps_r)
+    result = _fresnel_ratio(eps_r * sin_psi, eta, contrast) do
+        _fresnel_tm_factor(psi, eps_r, sin_psi, contrast)
+    end
     _number_isfinite(result) || throw(DomainError(
         (psi, eps_r),
         "TM Fresnel coefficient is non-finite at the requested parameters",

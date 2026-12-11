@@ -1,5 +1,6 @@
 using FastGaussQuadrature: gausslegendre
 using ForwardDiff
+using QuadGK: quadgk
 
 include("support/bivariate_transition_oracle.jl")
 
@@ -99,6 +100,88 @@ bivariate_relerr(got, reference; floor=1e-2) =
         end
         @test real(bivariate_fresnel_transition(0.0, 0.0, 0.8)) > 0.25
         @test real(bivariate_fresnel_transition(0.0, 0.0, -0.8)) < 0.25
+    end
+
+    @testset "correlation tangents at independence and on both sides" begin
+        derivative(f, t) = complex(
+            ForwardDiff.derivative(u -> real(f(u)), t),
+            ForwardDiff.derivative(u -> imag(f(u)), t),
+        )
+        for order in (nothing, 32), rho in (-0.35, 0.0, 0.35)
+            x, y = 0.3, -0.7
+            joint(r) = bivariate_fresnel_transition(x, y, r; order)
+            kernel = cis(-(x^2 - 2rho*x*y + y^2) / (2(1 - rho^2))) /
+                     (2pi * sqrt(1 - rho^2))
+            @test derivative(joint, rho) ≈ kernel rtol=4e-14
+            if iszero(rho)
+                joint_array(r) = only(bivariate_fresnel_transition([x], [y], r; order))
+                weight(r) = bivariate_mechanism_weights(x, y, r; order)[3]
+                @test derivative(joint_array, rho) ≈ kernel rtol=4e-14
+                @test derivative(weight, rho) ≈ -kernel rtol=4e-14
+                @test derivative(t -> derivative(joint, t), rho) ≈ im*x*y*kernel rtol=4e-14
+                center(r) = bivariate_fresnel_transition(0.0, 0.0, r; order)
+                @test derivative(center, 0.0) ≈ inv(2pi) rtol=4e-14
+                third = derivative(t -> derivative(u -> derivative(joint, u), t), 0.0)
+                @test third ≈ (im*x^2 - 1) * (im*y^2 - 1) * kernel rtol=4e-14
+            end
+        end
+        # The scalar and batch paths promote the correlation even at independence.
+        scalar = bivariate_fresnel_transition(0.3f0, -0.7f0, 0.0; order=32)
+        batch = bivariate_fresnel_transition([0.3f0], [-0.7f0], 0.0; order=32)
+        @test only(batch) === scalar
+    end
+
+    @testset "near-rank-one diagonal and antidiagonal" begin
+        x = 10.0
+        for sign in (-1, 1)
+            rho, from = sign * prevfloat(1.0), sign * 0.8
+            # On y = ±x the quadratic in the angular integral simplifies
+            # exactly. Taking a difference also eliminates both marginal values.
+            reference = setprecision(BigFloat, 256) do
+                quadgk(
+                    theta -> cis(-big(x)^2 / (1 + sign*sin(theta))) / (2big(pi)),
+                    asin(big(from)), asin(big(rho)); rtol=big"1e-25",
+                )[1]
+            end
+            for order in (nothing, 128)
+                joint(r) = bivariate_fresnel_transition(x, sign*x, r; order)
+                @test joint(rho) - joint(from) ≈ reference atol=2e-14 rtol=0
+                kernel = cis(-x^2 / (1 + sign*rho)) / (2pi * sqrt((1 - rho)*(1 + rho)))
+                @test ForwardDiff.derivative(r -> real(joint(r)), rho) ≈ real(kernel) rtol=3e-13
+                @test ForwardDiff.derivative(r -> imag(joint(r)), rho) ≈ imag(kernel) rtol=3e-13
+            end
+        end
+    end
+
+    @testset "phase and damping of the one-boundary far tail" begin
+        for x in (-1.0e6, -1.0e8 - 0.125, -2.0^400,
+                  -1.0e8 + 1.0e-8im, -1.0e8 - 1.0e-8im)
+            tail, slope = setprecision(BigFloat, 320) do
+                v = Complex{BigFloat}(x)
+                z = -(1 + im) * v / 2
+                term, series = one(z), one(z)
+                for n in 1:12
+                    term *= -(2n - 1) / (2z^2)
+                    series += term
+                end
+                gaussian = exp(-im * v^2 / 2)
+                gaussian * series / (2sqrt(big(pi))*z),
+                gaussian * (1 + im) / (2sqrt(big(pi)))
+            end
+            switch(v) = 2bivariate_fresnel_transition(v, 0.0, 0.0)
+            @test switch(x) ≈ tail rtol=2e-14
+            @test switch(-x) ≈ 1 - tail rtol=3e-15
+            for direction in (1, im)
+                re = ForwardDiff.derivative(t -> real(switch(x + direction*t)), 0.0)
+                imaginary = ForwardDiff.derivative(t -> imag(switch(x + direction*t)), 0.0)
+                @test complex(re, imaginary) ≈ direction*slope rtol=2e-14
+            end
+            joint(r) = bivariate_fresnel_transition(x, 1.5, r; order=32)
+            re = ForwardDiff.derivative(r -> real(joint(r)), 0.0)
+            imaginary = ForwardDiff.derivative(r -> imag(joint(r)), 0.0)
+            kernel = slope * cis(-1.5^2/2) / ((1 + im) * sqrt(big(pi)))
+            @test complex(re, imaginary) ≈ kernel rtol=2e-14
+        end
     end
 
     @testset "exchange, complements, and mechanism weights" begin

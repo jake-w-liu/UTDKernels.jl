@@ -257,11 +257,14 @@ end
         turning_compensation = (next_turning - turning_total) - turning_increment
         turning_total = next_turning
 
-        term = evaluation_turning * amplitude
-        apply_local_bias && (term *= _curvature_local_bias(evaluation_turning))
-        value_increment = term - value_compensation
-        next_value = value_total + value_increment
-        value_compensation = (next_value - value_total) - value_increment
+        weight = apply_local_bias ?
+                 evaluation_turning * _curvature_local_bias(evaluation_turning) : evaluation_turning
+        term = weight * amplitude
+        # TwoSum retains the low component through opposite large terms. Each
+        # real and imaginary component uses only addition and subtraction.
+        next_value = value_total + term
+        term_high = next_value - value_total
+        value_compensation += (value_total - (next_value - term_high)) + (term - term_high)
         value_total = next_value
     end
 
@@ -286,10 +289,18 @@ end
             "turning angles must close to a positive 2*pi exterior measure",
         ))
     end
-    _number_isfinite(value_total) || throw(DomainError(
-        value_total,
-        "curvature-measure sum is non-finite",
-    ))
+    value_total += value_compensation
+    if !_number_isfinite(value_total)
+        # Signed or complex pieces can overflow the native running sum and
+        # still cancel to a representable field. Re-evaluate validated inputs.
+        return _shadow_stable_wide_value(V, 4096, "curvature-measure sum") do
+            sum(eachindex(turning_angles, amplitudes)) do i
+                angle = _faddeeva_widen_bigfloat(turning_angles[i])
+                weight = apply_local_bias ? angle * _curvature_local_bias(angle) : angle
+                weight * _faddeeva_widen_bigfloat(amplitudes[i])
+            end
+        end
+    end
     return value_total
 end
 

@@ -1,6 +1,7 @@
 using Test
 
 @testset "UTDKernels.jl" begin
+    include("test_fresnel_dyadic_boundaries.jl")
     include("test_wedge_exact_boundary.jl")
     include("test_wedge_boundary_scale.jl")
     include("test_moderate_real_transition.jl")
@@ -16,6 +17,7 @@ using Test
     include("test_curvature_measure.jl")
     include("test_transition_multipole.jl")
     include("test_hessian_metric.jl")
+    include("test_geometry_range_and_bearings.jl")
     include("test_null_uniform_moments.jl")
     include("test_continuous_order.jl")
     include("test_shadow_sensitivity.jl")

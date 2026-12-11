@@ -60,10 +60,40 @@ function _bivariate_tolerances(rtol::Real, atol::Real)
     return relative, absolute
 end
 
+function _bivariate_far_switch(value::C)::C where {C<:Complex}
+    x = real(value)
+    lit = _primal_value(x) > 0
+    half = (lit ? value : -value) / 2
+    argument = complex(real(half) - imag(half), real(half) + imag(half))
+    tail = erfcx(argument) / 2
+    if x isa Union{Float32,Float64} && iszero(imag(value)) && isfinite(x * (x / 2))
+        # Reduce both parts of the exact binary half-square before rotation.
+        high = x * (x / 2)
+        low = fma(x, x / 2, -high)
+        scaled = (cis(-high) * cis(-low)) * tail
+        return lit ? one(scaled) - scaled : scaled
+    end
+    # The Gaussian must see the original coordinate. Near the real axis
+    # the two rotated components can otherwise discard the entire damping.
+    return setprecision(BigFloat, 256) do
+        wide = _faddeeva_widen_bigfloat(value)
+        scaled = _transition_exp(-im * wide^2 / 2) * tail
+        convert(typeof(value), lit ? one(scaled) - scaled : scaled)
+    end
+end
+
 """Specifically named one-boundary Fresnel switch for the bivariate family."""
 function _bivariate_fresnel_switch(x::Number)
     value = complex(float(real(x)), float(imag(x)))
     _validate_bivariate_coordinate(value, "transition coordinate")
+    re, im_part = _primal_value(real(value)), _primal_value(imag(value))
+    if re isa Union{Float16,Float32,Float64} && abs(re) >= 8 && abs(im_part) <= abs(re) / 8
+        result = _bivariate_far_switch(value)
+        _number_isfinite(result) || throw(DomainError(
+            x, "bivariate one-boundary transition is non-finite",
+        ))
+        return result
+    end
     _, two, _, phase = _bivariate_constants(value)
     argument = -phase * value / sqrt(two)
     result = try
@@ -95,6 +125,47 @@ function _bivariate_fresnel_switch_prime(x::Number)
     return result
 end
 
+function _bivariate_independent(x, y, rho, base::C)::C where {C<:Complex}
+    _scalar_exact_zero(rho) && return base
+    # At independence the finite Taylor jet of the Plackett kernel is
+    # Mehler's expansion in the probabilists' Hermite polynomials.
+    depth = _shadow_ad_depth(rho)
+    value = setprecision(BigFloat, 256) do
+        a, b, r = _faddeeva_widen_bigfloat.((x, y, rho))
+        # Reduce each square before multiplying the phasors. A small phase
+        # on the second boundary can survive next to an enormous first one.
+        phase(v) = cis(-real(v)^2 / 2) * cis(imag(v)^2 / 2)
+        gaussian = exp(real(a)*imag(a) + real(b)*imag(b)) * phase(a) * phase(b)
+        rotation = cispi(BigFloat(1) / 4)
+        u, v = rotation*a, rotation*b
+        hprev, h = one(u), u
+        gprev, g = one(v), v
+        power, integral = r, r
+        for n in 1:(depth - 1)
+            power *= r / (n + 1)
+            integral += power * h * g
+            hprev, h = h, u*h - n*hprev
+            gprev, g = g, v*g - n*gprev
+        end
+        convert(typeof(base), base + gaussian * integral / (2big(pi)))
+    end
+    _number_isfinite(value) || throw(DomainError(
+        (x, y, rho), "bivariate transition or its derivatives are non-finite",
+    ))
+    return value
+end
+
+@inline function _bivariate_phase(x, y, correlation, determinant)
+    if abs(_primal_value(correlation)) <= 0.5
+        return (x^2 - 2correlation * x * y + y^2) / (2determinant)
+    end
+    # Separate the distance to the nearly coincident canonical boundaries.
+    # At x = ±y only the smooth second term remains, even as |rho| → 1.
+    orientation = _primal_value(correlation) > 0 ? 1 : -1
+    return (x - orientation * y)^2 / (2determinant) +
+           orientation * x * y / (1 + orientation * correlation)
+end
+
 function _bivariate_plackett_kernel(xi::Number, eta::Number, rho::Real)
     x, y, correlation = _bivariate_values(xi, eta, rho)
     _validate_bivariate_coordinate(x, "xi")
@@ -102,10 +173,8 @@ function _bivariate_plackett_kernel(xi::Number, eta::Number, rho::Real)
     _validate_bivariate_correlation(correlation)
     pi_value, two, imaginary_unit, _ = _bivariate_constants(x + y + correlation)
     determinant_scale = muladd(-correlation, correlation, one(correlation))
-    phase = (
-        x^2 - two * correlation * x * y + y^2
-    ) / (two * determinant_scale)
-    result = exp(-imaginary_unit * phase) /
+    phase = _bivariate_phase(x, y, correlation, determinant_scale)
+    result = _transition_exp(-imaginary_unit * phase) /
              (two * pi_value * sqrt(determinant_scale))
     _number_isfinite(result) || throw(DomainError(
         (xi, eta, rho),
@@ -118,15 +187,12 @@ end
     pi_value, two, imaginary_unit, _ = _bivariate_constants(x + y + theta)
     correlation = sin(theta)
     cosine = cos(theta)
-    phase = (
-        x^2 - two * correlation * x * y + y^2
-    ) / (two * cosine^2)
-    return exp(-imaginary_unit * phase) / (two * pi_value)
+    phase = _bivariate_phase(x, y, correlation, cosine^2)
+    return _transition_exp(-imaginary_unit * phase) / (two * pi_value)
 end
 
 function _bivariate_fixed_rule(x, y, correlation, nodes, weights)
     base = _bivariate_fresnel_switch(x) * _bivariate_fresnel_switch(y)
-    iszero(_primal_value(correlation)) && return base
     theta_end = asin(correlation)
     two = one(correlation) + one(correlation)
     total = zero(base)
@@ -146,20 +212,17 @@ end
 
 function _bivariate_adaptive(x, y, correlation, rtol, atol)
     base = _bivariate_fresnel_switch(x) * _bivariate_fresnel_switch(y)
-    iszero(_primal_value(correlation)) && return base
+    _primal_iszero(correlation) && return _bivariate_independent(x, y, correlation, base)
     theta_end = asin(correlation)
-    zero_theta = zero(theta_end)
-    lower, upper, orientation = if _primal_value(theta_end) > zero(_primal_value(theta_end))
-        zero_theta, theta_end, one(theta_end)
-    else
-        theta_end, zero_theta, -one(theta_end)
-    end
+    unit = one(_primal_value(theta_end))
+    # Keep the quadrature nodes real while differentiating the integration limit.
     integral, estimate = QuadGK.quadgk(
-        theta -> _bivariate_theta_integrand(x, y, theta),
-        lower,
-        upper;
+        t -> theta_end * _bivariate_theta_integrand(x, y, t * theta_end),
+        zero(unit),
+        unit;
         rtol,
         atol,
+        norm=z -> hypot(_primal_value(real(z)), _primal_value(imag(z))),
     )
     estimate_primal = _primal_value(estimate)
     target = max(atol, rtol * abs(integral))
@@ -169,7 +232,7 @@ function _bivariate_adaptive(x, y, correlation, rtol, atol)
             (x, y, correlation, rtol, atol),
             "adaptive bivariate quadrature did not meet its requested tolerance",
         ))
-    value = base + orientation * integral
+    value = base + integral
     _number_isfinite(value) || throw(DomainError(
         (x, y, correlation),
         "adaptive bivariate transition is non-finite",
@@ -211,8 +274,9 @@ function bivariate_fresnel_transition(
         order,
         BIVARIATE_MAX_FIXED_ORDER,
     )
-    if iszero(_primal_value(correlation))
-        return _bivariate_fresnel_switch(x) * _bivariate_fresnel_switch(y)
+    if _primal_iszero(correlation)
+        base = _bivariate_fresnel_switch(x) * _bivariate_fresnel_switch(y)
+        return _bivariate_independent(x, y, correlation, base)
     end
     nodes, weights = _cached_gauss_legendre_rule(
         fixed_order;
@@ -245,10 +309,11 @@ function bivariate_fresnel_transition(
         order,
         BIVARIATE_MAX_FIXED_ORDER,
     )
-    if iszero(_primal_value(rho))
+    if _primal_iszero(rho)
         return map(xi, eta) do xi_value, eta_value
-            _bivariate_fresnel_switch(xi_value) *
-                _bivariate_fresnel_switch(eta_value)
+            x, y, correlation = _bivariate_values(xi_value, eta_value, rho)
+            base = _bivariate_fresnel_switch(x) * _bivariate_fresnel_switch(y)
+            _bivariate_independent(x, y, correlation, base)
         end
     end
     nodes, weights = _cached_gauss_legendre_rule(

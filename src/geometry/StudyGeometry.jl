@@ -1,6 +1,23 @@
 # Geometry shared by the canonical study assemblers. Directions and means
 # are invariant under common positive scaling; use that before subtraction
 # or summation can overflow, while retaining the original numeric/AD type.
+@inline function _study_reduced_angle(angle::Real)
+    primal = _primal_value(angle)
+    abs(primal) <= _typed_pi(primal) && return angle
+    # Reduce each bearing before subtracting an ordinary vertex angle. A
+    # large represented bearing can swallow that angle in the subtraction.
+    return rem2pi(primal, RoundNearest) + (angle - primal)
+end
+
+# A finite product can have a large phase error. fma recovers its low part
+# exactly for two represented binary factors. The carrier retains AD partials.
+@inline function _study_cis_finite_product(a, b, product)
+    p = _primal_value(product)
+    correction = fma(oftype(p, _primal_value(a)), oftype(p, _primal_value(b)), -p)
+    carrier = cis(product)
+    return iszero(correction) ? carrier : carrier * cis(correction)
+end
+
 function _study_unit_direction2(a, b)
     length(a) == length(b) == 2 && all(x -> x isa Real && _number_isfinite(x), (a..., b...)) ||
         throw(ArgumentError("edge endpoints must contain two finite real coordinates"))
@@ -35,15 +52,19 @@ end
 function _study_centroid2(points::AbstractMatrix{<:Real})
     size(points, 2) == 2 && size(points, 1) > 0 && all(_number_isfinite, points) ||
         throw(ArgumentError("centroid points must have finite real shape (N,2), N>0"))
-    scale = maximum(x -> abs(_primal_value(float(x))), points)
-    iszero(scale) && (scale = one(scale))
     count = size(points, 1)
+    first_index = first(axes(points, 1))
     center = ntuple(2) do j
-        primal_mean = sum((_primal_value(points[i,j]) / scale) / count for i in axes(points, 1)) * scale
+        # Average offsets in this coordinate, so a common translation cannot
+        # round away their mean before it is added back to the origin.
+        origin = _primal_value(float(points[first_index,j]))
+        offset(i) = _primal_value(float(points[i,j])) - origin
+        scale = maximum(i -> abs(offset(i)), axes(points, 1))
+        primal_mean = iszero(scale) ? origin : origin +
+            sum((offset(i) / scale) / count for i in axes(points, 1)) * scale
         # Geometry scale must not divide AD seeds: a tiny object can carry a
         # huge common translation derivative. Anchor the nilpotent mean so
         # common translations cancel exactly in subsequent relative vectors.
-        first_index = first(axes(points, 1))
         anchor = points[first_index,j] - _primal_value(points[first_index,j])
         nilpotent_mean = anchor + sum(
             ((points[i,j] - _primal_value(points[i,j])) - anchor) / count
