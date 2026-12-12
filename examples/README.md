@@ -17,6 +17,7 @@ Each command prints the numerical comparisons. The `--save-png` option also writ
 
 In Example 13-3 the columns show soft and hard polarization, respectively.
 The top row gives field magnitude and the bottom row gives total phase in degrees.
+Run `julia --project=examples examples/check_panel_titles.jl` to check this layout without a renderer.
 
 ## Run all examples
 

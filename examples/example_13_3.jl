@@ -8,6 +8,12 @@ include(joinpath(@__DIR__, "common.jl"))
 # φ′ = 30°, compute GO, incident-diffracted, reflected-diffracted, and total
 # fields (soft and hard polarizations) versus observation angle φ.
 
+function halfplane_panel_titles()
+    quantities = ("|Field|", "Phase(total)")
+    polarizations = ("Soft", "Hard")
+    return ["Example 13-3 $(pol): $quantity" for quantity in quantities, pol in polarizations]
+end
+
 function run_example_13_3(; save_png = false)
     λ = 1.0
     k = 2π / λ
@@ -69,16 +75,7 @@ function run_example_13_3(; save_png = false)
             width = 1240,
             height = 860,
             title = "",
-            subplot_titles = reshape(
-                [
-                    "Example 13-3 Soft: |Field|",
-                    "Example 13-3 Hard: |Field|",
-                    "Example 13-3 Soft: Phase(total)",
-                    "Example 13-3 Hard: Phase(total)",
-                ],
-                2,
-                2,
-            ),
+            subplot_titles = halfplane_panel_titles(),
         )
 
         addtraces!(
