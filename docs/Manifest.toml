@@ -1675,10 +1675,10 @@ weakdeps = ["ChainRulesCore", "InverseFunctions"]
 
 [[deps.StructArrays]]
 deps = ["ConstructionBase", "DataAPI", "Tables"]
-git-tree-sha1 = "4daaddbe37aa80b4551bf7c56adf53e7cfcdf35a"
+git-tree-sha1 = "991e1707f2480103934b68046f0f6d826b744e7e"
 registries = "General"
 uuid = "09ab397b-f2b6-538f-b94a-2f83cf4a842a"
-version = "0.7.4"
+version = "0.7.5"
 
     [deps.StructArrays.extensions]
     AdaptExt = "Adapt"
@@ -1791,7 +1791,7 @@ version = "0.1.0"
 deps = ["FastGaussQuadrature", "LinearAlgebra", "QuadGK", "SpecialFunctions"]
 path = ".."
 uuid = "970fd46b-db34-494d-92d6-28101d6e9662"
-version = "0.5.14"
+version = "0.5.15"
 weakdeps = ["ForwardDiff"]
 
     [deps.UTDKernels.extensions]

@@ -10,7 +10,7 @@ UTDKernels = "970fd46b-db34-494d-92d6-28101d6e9662"
 UTDKernels = {path = ".."}
 
 [compat]
-CSV = "0.10"
+CSV = "1"
 DataFrames = "1"
 ForwardDiff = "0.10, 1"
 Plots = "1"

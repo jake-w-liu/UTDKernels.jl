@@ -10,9 +10,14 @@ kernel run because provenance records both packages. From the UTDKernels root:
 
 ```sh
 julia --startup-file=no --project=reproduction -e 'using Pkg; Pkg.instantiate()'
-julia --startup-file=no --project=reproduction reproduction/run.jl --study all --backend kernels
-julia --startup-file=no --project=reproduction reproduction/run.jl --study all --backend diffutd
+julia --startup-file=no --project=reproduction reproduction/run.jl --study all --backend kernels --no-plots
+julia --startup-file=no --project=reproduction reproduction/run.jl --study all --backend diffutd --no-plots
 ```
+
+These commands generate numerical results without a plotting package.
+For figures, supply the study's own script through `UTD_REPRO_PLOT_SCRIPT`
+and omit `--no-plots`. The script must load its renderer from the study's
+environment.
 
 Select an explicit installed Juliaup channel when comparing runtimes. For
 unregistered local dependency changes, `study_entry.jl` develops both checkouts

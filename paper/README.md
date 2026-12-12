@@ -36,27 +36,26 @@ SoftwareX article describing `UTDKernels.jl`.
 
 ## Reproducing
 
-Use Julia 1.12 or later; the plotting script uses the modern subplot API in
-PlotlySupply.jl 1.9 or later.
-
-Instantiate the dedicated environment once from the package root:
+Use Julia 1.12 or later. From the package root, instantiate the numerical
+environment and generate the CSV files. Neither step requires a renderer.
 
 ```bash
 julia --project=paper -e 'using Pkg; Pkg.instantiate()'
+julia --project=paper paper/generate_paper_data.jl
 ```
 
-Then regenerate the data and figures from the same environment:
+### Optional figure export
+
+The original figure script uses the PlotlySupply.jl 1.9 plotting API.
+To reproduce that layout, keep the renderer in a separate Julia environment
+named `paperplots` and add it to the load path only for figure export.
 
 ```bash
-# 1. Regenerate the data (writes paper/data/*.csv)
-julia --project=paper paper/generate_paper_data.jl
-
-# 2. Regenerate the figures (writes paper/figs/*.pdf)
-julia --project=paper paper/plot_paper.jl
+julia --project=@paperplots -e 'using Pkg; Pkg.add(name="PlotlySupply", version="1.9")'
+JULIA_LOAD_PATH="@:@paperplots:@stdlib" julia --project=paper paper/plot_paper.jl
 ```
 
-A single figure can be rebuilt by name, for example
-`julia --project=paper paper/plot_paper.jl gtd`.
+Append `gtd` to the export command to rebuild only the convergence figure.
 
 ## Generated artifacts
 
