@@ -1,7 +1,7 @@
 using UTDKernels
 using SpecialFunctions: erfcx
 using Printf
-using PlotlySupply
+include(joinpath(@__DIR__, "plotting.jl"))
 
 function save_plot_png(plot, outpath; width = 1150, height = 760)
     PlotlySupply.savefig(plot, outpath; width = width, height = height)

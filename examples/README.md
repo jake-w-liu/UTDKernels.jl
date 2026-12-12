@@ -13,8 +13,7 @@ Each script compares:
 - `UTDKernels` package evaluation
 - a direct "textbook equation" reconstruction from the published formulas
 
-Plots are generated with `PlotlySupply` and exported as PNG files in
-`examples/figs/`. The generated PNG files are intentionally not tracked.
+Each command prints the numerical comparisons. The `--save-png` option also writes figures in `examples/figs/`.
 
 ## Run all examples
 
@@ -27,6 +26,23 @@ julia --project=examples examples/run_all.jl
 ```bash
 julia --project=examples -e 'using Pkg; Pkg.instantiate(); include("examples/example_13_5.jl"); run_example_13_5()'
 ```
+
+## Save figures
+
+The figure commands load PlotlySupply from a separate Julia environment. To reproduce the original layouts, install version 1.9.4 in the shared `paperplots` environment once.
+
+```bash
+julia -e 'using Pkg; Pkg.activate("paperplots"; shared=true); Pkg.add(PackageSpec(name="PlotlySupply", version=v"1.9.4"))'
+```
+
+To save all five figures or a single figure, run the corresponding command from the package root.
+
+```bash
+JULIA_LOAD_PATH="@:@paperplots:@stdlib" julia --project=examples examples/run_all.jl --save-png
+JULIA_LOAD_PATH="@:@paperplots:@stdlib" julia --project=examples examples/example_13_5.jl --save-png
+```
+
+In a Julia session started with the same load path, pass `save_png=true` to the example function.
 
 ## Outputs
 

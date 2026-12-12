@@ -1,5 +1,4 @@
 using UTDKernels
-using PlotlySupply
 using Printf
 
 include(joinpath(@__DIR__, "common.jl"))
@@ -22,7 +21,7 @@ function sigma_package(phi, k, w)
     return 2π * abs2(dsum)
 end
 
-function run_example_13_5(; save_png = true)
+function run_example_13_5(; save_png = false)
     # Avoid exact 90 deg where the textbook closed form is finite but each
     # individual half-plane term is singular.
     phi_deg = collect(0.125:0.25:179.875)
@@ -51,119 +50,119 @@ function run_example_13_5(; save_png = true)
     err_b_max = max_rel_err(sigma_pkg_b, sigma_txt_b)
     err_b_rms = rms_rel_err(sigma_pkg_b, sigma_txt_b)
 
-    y1_pkg = db10.(sigma_pkg_a ./ lambda_a)
-    y1_txt = db10.(sigma_txt_a ./ lambda_a)
-    y2_pkg = db10.(sigma_pkg_b)
-    y2_txt = db10.(sigma_txt_b)
+    with_example_plot(save_png) do
+        y1_pkg = db10.(sigma_pkg_a ./ lambda_a)
+        y1_txt = db10.(sigma_txt_a ./ lambda_a)
+        y2_pkg = db10.(sigma_pkg_b)
+        y2_txt = db10.(sigma_txt_b)
 
-    sf = subplots(
-        2,
-        1;
-        sync = false,
-        width = 1160,
-        height = 860,
-        title = "",
-        subplot_titles = reshape(
-            [
-                "Example 13-5: Monostatic 2D Scattering Width (σ2D/λ)",
-                "Example 13-5: Monostatic 2D Scattering Width (dB/m) at f = 10 GHz",
-            ],
+        sf = subplots(
             2,
-            1,
-        ),
-    )
-
-    addtraces!(
-        sf,
-        scatter(
-            x = phi_deg,
-            y = y1_pkg,
-            mode = "lines",
-            name = "UTDKernels",
-            line = attr(color = "#1f77b4", width = 2.6),
-        );
-        row = 1,
-        col = 1,
-    )
-
-    addtraces!(
-        sf,
-        scatter(
-            x = phi_deg,
-            y = y1_txt,
-            mode = "lines",
-            name = "Textbook Eq. 13-5",
-            line = attr(color = "#ff7f0e", width = 2.0, dash = "dash"),
-        );
-        row = 1,
-        col = 1,
-    )
-
-    addtraces!(
-        sf,
-        scatter(
-            x = phi_deg,
-            y = y2_pkg,
-            mode = "lines",
-            name = "UTDKernels (10 GHz)",
-            line = attr(color = "#1f77b4", width = 2.6),
-            showlegend = false,
-        );
-        row = 2,
-        col = 1,
-    )
-
-    addtraces!(
-        sf,
-        scatter(
-            x = phi_deg,
-            y = y2_txt,
-            mode = "lines",
-            name = "Textbook Eq. (10 GHz)",
-            line = attr(color = "#ff7f0e", width = 2.0, dash = "dash"),
-            showlegend = false,
-        );
-        row = 2,
-        col = 1,
-    )
-
-    p = sf.plot
-    relayout!(
-        p,
-        xaxis = attr(title = "ϕ = ϕ′ (deg)", range = [0, 180]),
-        xaxis2 = attr(title = "ϕ = ϕ′ (deg)", range = [0, 180]),
-        yaxis = attr(title = "10log10(σ2D/λ)", range = [-10, 20], dtick = 5),
-        yaxis2 = attr(title = "10log10(σ2D [m])", range = [-25, 0], dtick = 5),
-        margin = attr(l = 80, r = 25, t = 90, b = 65),
-        annotations = vcat(p.layout[:annotations], [
-            attr(
-                x = 0.99,
-                y = 0.01,
-                xref = "paper",
-                yref = "paper",
-                xanchor = "right",
-                yanchor = "bottom",
-                align = "right",
-                showarrow = false,
-                text = @sprintf(
-                    "σ/λ case: max=%.3e rms=%.3e<br>10 GHz case: max=%.3e rms=%.3e",
-                    err_a_max,
-                    err_a_rms,
-                    err_b_max,
-                    err_b_rms,
-                ),
-                font = attr(size = 12),
-                bgcolor = "rgba(255,255,255,0.85)",
-                bordercolor = "rgba(0,0,0,0.3)",
-                borderwidth = 1,
+            1;
+            sync = false,
+            width = 1160,
+            height = 860,
+            title = "",
+            subplot_titles = reshape(
+                [
+                    "Example 13-5: Monostatic 2D Scattering Width (σ2D/λ)",
+                    "Example 13-5: Monostatic 2D Scattering Width (dB/m) at f = 10 GHz",
+                ],
+                2,
+                1,
             ),
-        ]),
-    )
+        )
 
-    # The upper right stays clear of the peaks and keeps the legend inside.
-    set_legend!(p; position=:topright)
+        addtraces!(
+            sf,
+            scatter(
+                x = phi_deg,
+                y = y1_pkg,
+                mode = "lines",
+                name = "UTDKernels",
+                line = attr(color = "#1f77b4", width = 2.6),
+            );
+            row = 1,
+            col = 1,
+        )
 
-    if save_png
+        addtraces!(
+            sf,
+            scatter(
+                x = phi_deg,
+                y = y1_txt,
+                mode = "lines",
+                name = "Textbook Eq. 13-5",
+                line = attr(color = "#ff7f0e", width = 2.0, dash = "dash"),
+            );
+            row = 1,
+            col = 1,
+        )
+
+        addtraces!(
+            sf,
+            scatter(
+                x = phi_deg,
+                y = y2_pkg,
+                mode = "lines",
+                name = "UTDKernels (10 GHz)",
+                line = attr(color = "#1f77b4", width = 2.6),
+                showlegend = false,
+            );
+            row = 2,
+            col = 1,
+        )
+
+        addtraces!(
+            sf,
+            scatter(
+                x = phi_deg,
+                y = y2_txt,
+                mode = "lines",
+                name = "Textbook Eq. (10 GHz)",
+                line = attr(color = "#ff7f0e", width = 2.0, dash = "dash"),
+                showlegend = false,
+            );
+            row = 2,
+            col = 1,
+        )
+
+        p = sf.plot
+        relayout!(
+            p,
+            xaxis = attr(title = "ϕ = ϕ′ (deg)", range = [0, 180]),
+            xaxis2 = attr(title = "ϕ = ϕ′ (deg)", range = [0, 180]),
+            yaxis = attr(title = "10log10(σ2D/λ)", range = [-10, 20], dtick = 5),
+            yaxis2 = attr(title = "10log10(σ2D [m])", range = [-25, 0], dtick = 5),
+            margin = attr(l = 80, r = 25, t = 90, b = 65),
+            annotations = vcat(p.layout[:annotations], [
+                attr(
+                    x = 0.99,
+                    y = 0.01,
+                    xref = "paper",
+                    yref = "paper",
+                    xanchor = "right",
+                    yanchor = "bottom",
+                    align = "right",
+                    showarrow = false,
+                    text = @sprintf(
+                        "σ/λ case: max=%.3e rms=%.3e<br>10 GHz case: max=%.3e rms=%.3e",
+                        err_a_max,
+                        err_a_rms,
+                        err_b_max,
+                        err_b_rms,
+                    ),
+                    font = attr(size = 12),
+                    bgcolor = "rgba(255,255,255,0.85)",
+                    bordercolor = "rgba(0,0,0,0.3)",
+                    borderwidth = 1,
+                ),
+            ]),
+        )
+
+        # The upper right stays clear of the peaks and keeps the legend inside.
+        set_legend!(p; position=:topright)
+
         out = fig_path("example13_5_monostatic_strip_sw.png")
         save_plot_png(p, out; width = 1160, height = 860)
     end
@@ -178,5 +177,5 @@ function run_example_13_5(; save_png = true)
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
-    run_example_13_5()
+    run_example_13_5(; save_png=example_save_png(ARGS))
 end

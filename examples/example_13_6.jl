@@ -1,5 +1,4 @@
 using UTDKernels
-using PlotlySupply
 using Printf
 
 include(joinpath(@__DIR__, "common.jl"))
@@ -27,7 +26,7 @@ function xi2_monopole(theta)
     return abs(π / 2 - theta)
 end
 
-function run_example_13_6(; save_png = true)
+function run_example_13_6(; save_png = false)
     # Example parameters from text: w = 4 ft = 1.22 m, f = 1 GHz
     c0 = 299_792_458.0
     f = 1.0e9
@@ -76,73 +75,73 @@ function run_example_13_6(; save_png = true)
     err_max = max_rel_err(total_pkg, total_txt)
     err_rms = rms_rel_err(total_pkg, total_txt)
 
-    go_db = normalize_db(abs.(go); floor_db = -30.0)
-    pkg_db = normalize_db(abs.(total_pkg); floor_db = -30.0)
-    txt_db = normalize_db(abs.(total_txt); floor_db = -30.0)
+    with_example_plot(save_png) do
+        go_db = normalize_db(abs.(go); floor_db = -30.0)
+        pkg_db = normalize_db(abs.(total_pkg); floor_db = -30.0)
+        txt_db = normalize_db(abs.(total_txt); floor_db = -30.0)
 
-    theta_full = vcat(theta_deg, reverse(360 .- theta_deg))
-    go_full = vcat(go_db, reverse(go_db))
-    pkg_full = vcat(pkg_db, reverse(pkg_db))
-    txt_full = vcat(txt_db, reverse(txt_db))
+        theta_full = vcat(theta_deg, reverse(360 .- theta_deg))
+        go_full = vcat(go_db, reverse(go_db))
+        pkg_full = vcat(pkg_db, reverse(pkg_db))
+        txt_full = vcat(txt_db, reverse(txt_db))
 
-    p = plot_scatterpolar(
-        theta_full,
-        [pkg_full, go_full, txt_full];
-        trange = [0, 360],
-        rrange = [-30, 0.0],
-        legend = [
-            "GO + diffraction (UTDKernels)",
-            "GO only (infinite ground plane)",
-            "GO + diffraction (Textbook Eq., standalone)",
-        ],
-        color = ["#1f77b4", "#6b6b6b", "#ff7f0e"],
-        dash = ["", "dash", "dash"],
-        mode = "lines",
-        title = "Example 13-6: λ/4 Monopole on Square Ground Plane (Polar)",
-        width = 980,
-        height = 900,
-    )
+        p = plot_scatterpolar(
+            theta_full,
+            [pkg_full, go_full, txt_full];
+            trange = [0, 360],
+            rrange = [-30, 0.0],
+            legend = [
+                "GO + diffraction (UTDKernels)",
+                "GO only (infinite ground plane)",
+                "GO + diffraction (Textbook Eq., standalone)",
+            ],
+            color = ["#1f77b4", "#6b6b6b", "#ff7f0e"],
+            dash = ["", "dash", "dash"],
+            mode = "lines",
+            title = "Example 13-6: λ/4 Monopole on Square Ground Plane (Polar)",
+            width = 980,
+            height = 900,
+        )
 
-    relayout!(
-        p,
-        polar = attr(
-            radialaxis = attr(title = "Relative power (dB below maximum)", range = [-30, 0.0], dtick = 10),
-            angularaxis = attr(
-                rotation = 90,
-                direction = "clockwise",
-                tickmode = "array",
-                tickvals = collect(0:30:330),
-                ticktext = ["0°", "30°", "60°", "90°", "120°", "150°", "180°", "150°", "120°", "90°", "60°", "30°"],
-            ),
-        ),
-        legend = attr(x = 0.5, y = 0.98, xanchor = "center", yanchor = "top"),
-        margin = attr(l = 45, r = 45, t = 95, b = 55),
-        annotations = [
-            attr(
-                x = 0.99,
-                y = 0.01,
-                xref = "paper",
-                yref = "paper",
-                xanchor = "right",
-                yanchor = "bottom",
-                align = "right",
-                showarrow = false,
-                text = @sprintf(
-                    "w = %.2f m (%.2f λ at 1 GHz)<br>max rel err = %.3e<br>rms rel err = %.3e",
-                    w,
-                    w / lambda,
-                    err_max,
-                    err_rms,
+        relayout!(
+            p,
+            polar = attr(
+                radialaxis = attr(title = "Relative power (dB below maximum)", range = [-30, 0.0], dtick = 10),
+                angularaxis = attr(
+                    rotation = 90,
+                    direction = "clockwise",
+                    tickmode = "array",
+                    tickvals = collect(0:30:330),
+                    ticktext = ["0°", "30°", "60°", "90°", "120°", "150°", "180°", "150°", "120°", "90°", "60°", "30°"],
                 ),
-                font = attr(size = 12),
-                bgcolor = "rgba(255,255,255,0.85)",
-                bordercolor = "rgba(0,0,0,0.3)",
-                borderwidth = 1,
             ),
-        ],
-    )
+            legend = attr(x = 0.5, y = 0.98, xanchor = "center", yanchor = "top"),
+            margin = attr(l = 45, r = 45, t = 95, b = 55),
+            annotations = [
+                attr(
+                    x = 0.99,
+                    y = 0.01,
+                    xref = "paper",
+                    yref = "paper",
+                    xanchor = "right",
+                    yanchor = "bottom",
+                    align = "right",
+                    showarrow = false,
+                    text = @sprintf(
+                        "w = %.2f m (%.2f λ at 1 GHz)<br>max rel err = %.3e<br>rms rel err = %.3e",
+                        w,
+                        w / lambda,
+                        err_max,
+                        err_rms,
+                    ),
+                    font = attr(size = 12),
+                    bgcolor = "rgba(255,255,255,0.85)",
+                    bordercolor = "rgba(0,0,0,0.3)",
+                    borderwidth = 1,
+                ),
+            ],
+        )
 
-    if save_png
         out = fig_path("example13_6_monopole_square_ground.png")
         save_plot_png(p, out; width = 980, height = 900)
     end
@@ -152,5 +151,5 @@ function run_example_13_6(; save_png = true)
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
-    run_example_13_6()
+    run_example_13_6(; save_png=example_save_png(ARGS))
 end

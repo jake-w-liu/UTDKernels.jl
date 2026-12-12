@@ -9,7 +9,7 @@ include(joinpath(@__DIR__, "example_13_5.jl"))
 include(joinpath(@__DIR__, "example_13_6.jl"))
 include(joinpath(@__DIR__, "example_13_7.jl"))
 
-function run_all_examples(; save_png = true)
+function run_all_examples(; save_png = false)
     println("Running Balanis GTD examples (13-3 to 13-7)...")
     m13_3 = run_example_13_3(; save_png = save_png)
     m13_4 = run_example_13_4(; save_png = save_png)
@@ -34,5 +34,5 @@ function run_all_examples(; save_png = true)
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
-    run_all_examples()
+    run_all_examples(; save_png=example_save_png(ARGS))
 end
