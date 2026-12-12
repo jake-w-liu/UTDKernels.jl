@@ -77,7 +77,9 @@ function _bivariate_far_switch(value::C)::C where {C<:Complex}
     # the two rotated components can otherwise discard the entire damping.
     return setprecision(BigFloat, 256) do
         wide = _faddeeva_widen_bigfloat(value)
-        scaled = _transition_exp(-im * wide^2 / 2) * tail
+        # Complex powers can treat a zero imaginary primal as a constant
+        # even when its tangent is nonzero. Multiply to retain both terms.
+        scaled = _transition_exp(-im * (wide * wide) / 2) * tail
         convert(typeof(value), lit ? one(scaled) - scaled : scaled)
     end
 end
@@ -117,7 +119,7 @@ function _bivariate_fresnel_switch_prime(x::Number)
     _validate_bivariate_coordinate(value, "transition coordinate")
     pi_value, two, imaginary_unit, phase = _bivariate_constants(value)
     result = phase / sqrt(two * pi_value) *
-             exp(-imaginary_unit * value^2 / two)
+             _transition_exp(-imaginary_unit * (value * value) / two)
     _number_isfinite(result) || throw(DomainError(
         x,
         "bivariate one-boundary derivative is non-finite",
@@ -157,12 +159,13 @@ end
 
 @inline function _bivariate_phase(x, y, correlation, determinant)
     if abs(_primal_value(correlation)) <= 0.5
-        return (x^2 - 2correlation * x * y + y^2) / (2determinant)
+        return (x*x - 2correlation * x * y + y*y) / (2determinant)
     end
     # Separate the distance to the nearly coincident canonical boundaries.
     # At x = ±y only the smooth second term remains, even as |rho| → 1.
     orientation = _primal_value(correlation) > 0 ? 1 : -1
-    return (x - orientation * y)^2 / (2determinant) +
+    distance = x - orientation * y
+    return (distance * distance) / (2determinant) +
            orientation * x * y / (1 + orientation * correlation)
 end
 

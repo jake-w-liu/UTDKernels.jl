@@ -153,6 +153,21 @@ bivariate_relerr(got, reference; floor=1e-2) =
         end
     end
 
+    @testset "imaginary perturbations at real boundaries" begin
+        x, y = 0.3, -0.7
+        density = (1 + im) * cis(-x*x/2) / (2sqrt(pi))
+        derivative(f) = complex(ForwardDiff.derivative(t -> real(f(t)), 0.0),
+                                ForwardDiff.derivative(t -> imag(f(t)), 0.0))
+        @test derivative(t -> UTDKernels._bivariate_fresnel_switch_prime(x + im*t)) ≈
+              x * density rtol=2e-14
+        for rho in (0.3, 0.8, -0.8)
+            # Conditioning on the first boundary leaves a one-variable switch.
+            conditional = bivariate_oracle_switch((y - rho*x) / sqrt(1 - rho*rho))
+            joint(t) = bivariate_fresnel_transition(x + im*t, y, rho; order=64)
+            @test derivative(joint) ≈ im * density * conditional rtol=2e-14
+        end
+    end
+
     @testset "phase and damping of the one-boundary far tail" begin
         for x in (-1.0e6, -1.0e8 - 0.125, -2.0^400,
                   -1.0e8 + 1.0e-8im, -1.0e8 - 1.0e-8im)
