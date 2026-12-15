@@ -134,6 +134,7 @@ function _branch_signature(beta::Real, n::Real)
 end
 
 @inline function _branch_local_transition_detuning(beta, sigma::Int, N::Int, n)
+    _kp_reduce_image(N,n) && return _kp_high_numerator(beta,sigma,N,n,nothing,true)
     u = 2 * n * π * N - beta
     T = typeof(float(_primal_value(u)))
     πT = zero(u) + T(π)
@@ -160,6 +161,133 @@ end
     return F
 end
 
+# On a remote image ψ = σNπ + δ. The parity cancels within a
+# cotangent, but is needed when sines from different images multiply.
+@inline function _grazing_image_angle(beta,s,N,n,alpha)
+    b,a=_primal_value(beta),_primal_value(alpha)
+    if b isa Float64 && a isa Float64 && abs(N)<maxintfloat(Float64) &&
+       _grazing_term_is_reduced(b,s,a,N)
+        # The public grazing kernel takes the represented opening α
+        # as its input. At an isolated pole, rounding α/π first can
+        # move the pole through the query. Keep the angular tangent.
+        distance,nu=_grazing_pole_distance(b,s,a)
+        if nu==s*N
+            live=_grazing_with_primal(s*beta-2alpha*nu,distance)
+            return (Float64(pi)*live)/(2alpha)
+        end
+    end
+    return _kp_high_numerator(beta,s,N,n+0.0,nothing,true)
+end
+
+@inline function _grazing_sine(beta,s,n,alpha=n*pi)
+    N=kp_Nj(beta,s,n)
+    if _kp_reduce_image(N,n)
+        d=_grazing_image_angle(beta,s,N,n,alpha)
+        return isodd(N) ? -sin(d) : sin(d)
+    end
+    return sin(cotangent_arg(beta,s,n))
+end
+
+# A reduced binary64 pole takes the input α as exact. All factors of
+# a single far-field identity must then use α, including its numerator.
+# Mirrored and unresolved high orders retain the represented n.
+@inline function _grazing_opening_pair(beta,n,alpha)
+    b,a,h=_primal_value.((beta,alpha,n))
+    b isa Float64 && a isa Float64 && significand(h)!=1 || return false
+    # On the phase scale, reducing a rounded opening shifts a pole by
+    # O(eps/α). Widen when that can lose half the significant bits.
+    # Distances to the nearest integers give min |π ± β − 2αN|/2α.
+    u,v=Float64(pi)/(2a),b/(2a)
+    abs(abs(u-round(u))-abs(v-round(v)))<=16sqrt(eps())*max(1.,u) || return false
+    for s in (-1,1)
+        N=kp_Nj(b,s,h)
+        if abs(N)<maxintfloat(Float64) && _grazing_term_is_reduced(b,s,a,N) &&
+           last(_grazing_pole_distance(b,s,a))==s*N
+            return true
+        end
+    end
+    return false
+end
+
+# Near a second zero (β ≈ α), forming sin(β/n) from a rounded quotient
+# also loses the derivative. Keep φ ± h together through the reduction.
+@inline function _grazing_far_chart(phi,h,n,alpha)
+    _grazing_opening_pair(phi-h,n,alpha) && return :opening
+    !_primal_iszero(h) && _grazing_opening_pair(phi+h,n,alpha) && return :opening
+    p=_primal_value(phi/n)
+    return abs(p)>1 && abs(sin(p))<=sqrt(eps(Float64)) &&
+           significand(_primal_value(n))!=1 ? :index : :ordinary
+end
+
+@noinline function _grazing_far_identity(phi,h,n,alpha,chart,part)
+    bits=max(256,2maximum(x->precision(float(_primal_value(x))),(phi,h,n,alpha))+128)
+    return _shadow_stable_wide_value(typeof(phi+h+n),bits,"grazing far field") do
+        p,t=_faddeeva_widen_bigfloat.((phi,h))
+        r=chart===:opening ? _faddeeva_widen_bigfloat(alpha)/big(pi) : _faddeeva_widen_bigfloat(n)
+        den(b)=sin((big(pi)+b)/(2r))*sin((big(pi)-b)/(2r))
+        m=den(p-t)
+        g=sin(big(pi)/r)/m
+        part===:pair && return g
+        part===:slope && return g*sin(p/r)/(2r*m)
+        q=den(p+t)
+        return part===:soft ? -g*sin(p/r)*sin(t/r)/q : g+sin(big(pi)/r)/q
+    end
+end
+
+# The α-pole can lie inside an interval that misses the n-pole. Keep
+# the centre and half-width separate until after the pole subtraction.
+@noinline function _grazing_opening_bounds(phi,h,alpha,sigma,N)
+    return setprecision(BigFloat,256) do
+        p,t,a=BigFloat.(_primal_value.((phi,h,alpha)))
+        d=big(pi)+sigma*p-2sigma*a*N
+        Float64((d-sigma*t)*big(pi)/(2a)), Float64((d+sigma*t)*big(pi)/(2a))
+    end
+end
+
+# G∞ = sin(π/n) / [sin(ψ+)sin(ψ−)]. Forming the numerator directly
+# preserves its zero and the derivative of G∞ at a nondiffracting angle.
+function _grazing_far_pair(beta,n,alpha,derivative)
+    b,h,_=promote(beta,n,0.0)
+    chart=_grazing_far_chart(b,zero(b),h,alpha)
+    chart!==:ordinary && return complex(_grazing_far_identity(b,zero(b),h,alpha,chart,
+                                                              derivative ? :slope : :pair))
+    u,v=_grazing_sine(b,1,h,alpha),_grazing_sine(b,-1,h,alpha)
+    (_primal_iszero(u) || _primal_iszero(v)) && throw(GrazingDomainError(
+        "infinite-distance kernel is at a cotangent pole; use pec_wedge_DsDh"))
+    # Each sine can be nonzero while their product rounds to zero.
+    g=_stable_sin_pi_over_n(h)/u/v
+    return complex(derivative ? g*sin(b/h)/(2h)/u/v : g)
+end
+
+# For a binary floating-point opening with integer 1/n, each
+# incident pair has opposite offsets and identical transition factors.
+# Its sum vanishes for every interior β, even when either term's
+# derivative overflows. Retain the live n-dependence for opening jets.
+@inline function _grazing_zero_pair(beta,n)
+    _number_contains_ad(n) && return false
+    n<=0.5 && significand(n)==1 || return false
+    _primal_iszero(beta) && throw(GrazingDomainError(
+        "the branch-local kernel is at a separate UTD transition; use pec_wedge_DsDh"))
+    return true
+end
+
+@inline function _grazing_scale(k,L,reduce)
+    native=k*L
+    if reduce || !_number_isfinite(native) || _primal_iszero(native)
+        return (k+0.0)*L
+    end
+    return native
+end
+
+# A negative physical difference is the exchange of two rays.
+# Adding a full period can move the rounded angle across a pole.
+# Only inputs outside the physical chart need periodic reduction.
+@inline function _grazing_beta(beta,alpha)
+    b=_primal_value(beta)
+    -_primal_value(alpha)<=b<0 && return -beta,-1
+    return wrap_angle(beta,2alpha),1
+end
+
 """
     two_term_kernel(beta, wedge, k, L)
 
@@ -175,13 +303,19 @@ trigonometric evaluation, preserving accuracy for large finite angles.
 function two_term_kernel(beta::Real, wedge::Wedge, k::Number, L::Number)
     _validate_wavenumber(k)
     _validate_effective_L(L)
-    beta = wrap_angle(beta, 2 * wedge.alpha)
+    beta,_ = _grazing_beta(beta,wedge.alpha)
     n = wedge_n(wedge)
+    _grazing_zero_pair(beta,n) && return complex(zero(beta)+zero(n)+zero(k)+zero(L)+0.0)
+    isinf(L) && _primal_value(n)<=0.5 && return _grazing_far_pair(beta,n,wedge.alpha,false)
     function one_term(sigma::Int)
-        psi = cotangent_arg(beta, sigma, n)
         N = kp_Nj(beta, sigma, n)
-        a = kp_aj(beta, N, n)
-        x = k * L * a
+        high = _kp_reduce_image(N,n)
+        psi = high ? _grazing_image_angle(beta,sigma,N,n,wedge.alpha) : cotangent_arg(beta,sigma,n)
+        a = high ? 2sin(n*psi)^2 : kp_aj(beta, N, n)
+        if high && !_primal_iszero(psi) && abs(_primal_value(psi))<=0.25
+            return _cot_F_regularized(psi,a,k,L;n,detuning=psi,transition_threshold=0.25)
+        end
+        x = _grazing_scale(k,L,high)*a
         sψ = sin(psi)
         x_real_primal = _primal_value(real(x))
         if !(x_real_primal > zero(x_real_primal)) || _primal_iszero(sψ)
@@ -312,6 +446,34 @@ end
 @inline _grazing_with_primal(generic::Real, primal::Float64) =
     (generic - _primal_value(generic)) + primal
 
+# Derivative of sin(x)/x on |x| ≤ 1/4. Consecutive terms have
+# ratio −x²/(2j(2j+3)); retain the derivative orders carried by AD.
+@inline function _grazing_sinc_prime(x)
+    term=-x/3
+    total=term
+    for j in 1:(_shadow_ad_depth(x)+cld(precision(float(_primal_value(x)))+8,6))
+        term *= -x*x/(2j*(2j+3))
+        total += term
+    end
+    return total
+end
+
+# At a nonzero pole offset d, the two differentiated products are
+# individually O(1/d). Differentiate their regular continuation instead.
+# H=n cos(d) sinc(nd)/sinc(d) and d′=σ/(2n).
+function _grazing_local_derivative(d,n,sigma,root)
+    t=n*d
+    side=_primal_value(d)<0 ? -1 : 1
+    z=(1+im)*(root*(side*sin(t)))
+    b,a=_sin_over_argument(t),_sin_over_argument(d)
+    h=cos(d)*b/a
+    dh=(-sin(d)*b+cos(d)*n*_grazing_sinc_prime(t)-h*_grazing_sinc_prime(d))/a
+    value=erfcx(z)
+    slope=2z*value-2/sqrt(π)
+    return side*(1+im)*(sigma*sqrt(π)/2)*root*
+           (dh*value+(1+im)*(side*n*h*root*cos(t))*slope)
+end
+
 """
     two_term_kernel_derivative(beta, wedge, k, L)
 
@@ -333,26 +495,34 @@ function two_term_kernel_derivative(beta::Real, wedge::Wedge, k::Number, L::Numb
     _validate_wavenumber(k)
     _validate_effective_L(L)
 
-    beta = wrap_angle(beta, 2 * wedge.alpha)
+    beta,orientation = _grazing_beta(beta,wedge.alpha)
     n = wedge_n(wedge)
+    _grazing_zero_pair(beta,n) && return complex(zero(beta)+zero(n)+zero(k)+zero(L)+0.0)
+    isinf(L) && _primal_value(n)<=0.5 && return orientation*_grazing_far_pair(beta,n,wedge.alpha,true)
     beta_primal = _primal_value(beta)
     alpha_primal = _primal_value(wedge.alpha)
     # Other float types keep the branch-local arithmetic, because the two-word sums are
     # defined for binary64 words.
     reduce_arguments = beta_primal isa Float64 && alpha_primal isa Float64
     function one_term(sigma::Int)
-        psi = cotangent_arg(beta, sigma, n)
         N = kp_Nj(beta, sigma, n)
-        a = kp_aj(beta, N, n)
-        u = 2 * n * π * N - beta
+        high = _kp_reduce_image(N,n)
+        psi = high ? _grazing_image_angle(beta,sigma,N,n,wedge.alpha) : cotangent_arg(beta,sigma,n)
+        a = high ? 2sin(n*psi)^2 : kp_aj(beta, N, n)
+        if high && !_primal_iszero(psi) && abs(_primal_value(psi))<=0.25
+            root=sqrt(k+0.0)*sqrt(L+0.0)
+            if abs(_primal_value(root*sin(n*psi)))<=sqrt(PASSIVE_LARGE_RADIUS/2)
+                return _grazing_local_derivative(psi,n,sigma,root)
+            end
+        end
         sψ = sin(psi)
         if !(_primal_value(a) > 0) || _primal_iszero(sψ)
             throw(GrazingDomainError(
                 "kernel derivative is singular/non-smooth at a separate UTD transition",
             ))
         end
-        da = sin(u)
-        if reduce_arguments && _grazing_term_is_reduced(beta_primal, sigma, alpha_primal, N)
+        da = high ? sigma*sin(2*(n+0.0)*psi) : sin(2*n*π*N-beta)
+        if !high && reduce_arguments && _grazing_term_is_reduced(beta_primal, sigma, alpha_primal, N)
             distance, nu = _grazing_pole_distance(beta_primal, sigma, alpha_primal)
             detuning = _grazing_transition_offset(beta_primal, N, alpha_primal)
             # The carriers supply the tangents of the two sums; pi stays a constant.
@@ -366,8 +536,8 @@ function two_term_kernel_derivative(beta::Real, wedge::Wedge, k::Number, L::Numb
             da = -sin(w)
             sψ = sin(psi)
         end
-        dψ = sigma / (2 * n)
-        kL = k * L
+        dψ = sigma / (2 * (high ? n+0.0 : n))
+        kL = _grazing_scale(k,L,high)
         x = kL * a
         if isinf(real(x))
             # Far-field limit L → ∞: F(x) → 1 and cot(ψ)·F'(x)·(kL)·a' → 0
@@ -395,9 +565,9 @@ function two_term_kernel_derivative(beta::Real, wedge::Wedge, k::Number, L::Numb
         # changes the arithmetic of this expression.
         F = F_utd(x)
         Fp = F_utd_prime(x)
-        return -dψ * F / (sψ * sψ) + cotψ * Fp * (k * L) * da
+        return -dψ * F / (sψ * sψ) + cotψ * Fp * kL * da
     end
-    return one_term(+1) + one_term(-1)
+    return orientation*(one_term(+1) + one_term(-1))
 end
 
 function _contains_lattice_point(lo::Real, hi::Real, offset::Real, period::Real)
@@ -413,9 +583,24 @@ function _distance_to_half_integer(q::Real)
     return abs((q - floor(q)) - 0.5)
 end
 
-function _minimum_term_margins(beta_lo, beta_hi, sigma::Int, n::Real, N::Int, kL)
+function _minimum_term_margins(beta_lo, beta_hi, sigma::Int, n::Real, N::Int, kL,phi,h,alpha)
     T = typeof(float(real(n)))
     πT = T(π)
+    if _kp_reduce_image(N,n)
+        # Keep both endpoints on N. A far-field interval can cross the
+        # half-period branch cut but only a multiple of π is a pole.
+        lo=_kp_high_numerator(beta_lo,sigma,N,n,nothing,true)
+        hi=_kp_high_numerator(beta_hi,sigma,N,n,nothing,true)
+        if _grazing_opening_pair(beta_lo,n,alpha) || _grazing_opening_pair(beta_hi,n,alpha)
+            lo,hi=_grazing_opening_bounds(phi,h,alpha,sigma,N)
+        end
+        pole=_contains_lattice_point(lo,hi,zero(T),πT)
+        d=min(abs(lo),abs(hi))
+        m=pole ? zero(T) : min(abs(sin(lo)),abs(sin(hi)))
+        a=pole ? zero(T) : 2sin((n+0.0)*d)^2
+        gap=2n*max(zero(T),πT/2-max(abs(lo),abs(hi)))
+        return m, iszero(a) ? zero(a) : kL*a, gap
+    end
     psi_lo = (πT + sigma * beta_lo) / (2n)
     psi_hi = (πT + sigma * beta_hi) / (2n)
     min_sin = if _contains_lattice_point(psi_lo, psi_hi, zero(T), πT)
@@ -592,12 +777,12 @@ function _interval_report_local(
         )
     end
 
-    kL = k * L
+    kL = _grazing_scale(k,L,_primal_value(n)<=0.5)
     min_sin = Inf
     min_x = Inf
     min_branch = Inf
     for (idx, sigma) in enumerate((+1, -1))
-        smin, xmin, bmin = _minimum_term_margins(beta_lo, beta_hi, sigma, n, sig_lo[idx], kL)
+        smin, xmin, bmin = _minimum_term_margins(beta_lo, beta_hi, sigma, n, sig_lo[idx], kL,phi,h,alpha)
         min_sin = min(min_sin, smin)
         if !farfield
             min_x = min(min_x, xmin)
@@ -785,6 +970,16 @@ not formed from a rounded argument near a multiple of π. `m` is taken from the
 primal value so the reduction is branch-local under AD.
 """
 function _stable_sin_pi_over_n(n)
+    h=_primal_value(n)
+    if inv(h)>=min(maxintfloat(typeof(float(h))),typemax(Int))
+        bits=max(256,2precision(h)+128)
+        answer = _shadow_stable_wide_value(typeof(n),bits,"grazing period") do
+            nw=_faddeeva_widen_bigfloat(n)
+            order=round(BigInt,inv(_primal_value(nw)))
+            (iseven(order) ? 1 : -1)*sinpi((1-order*nw)/nw)
+        end
+        return answer::typeof(n)
+    end
     m = round(Int, _primal_value(1 / n))
     # fma keeps the residual 1 - m*n correctly rounded: a pre-rounded m*n would
     # inject an absolute error of order ulp(1) into a residual as small as
@@ -812,6 +1007,21 @@ same pole exclusion.
 function _farfield_pec_DsDh(wedge::Wedge, phi, h, k)
     n = wedge_n(wedge)
     C = pec_wedge_prefactor(k, n)
+    if _primal_value(n)<=0.5
+        nf,pf,hf,_=promote(n,phi,h,0.0)
+        chart=_grazing_far_chart(pf,hf,nf,wedge.alpha)
+        if chart!==:ordinary
+            component(part)=C*_grazing_far_identity(pf,hf,nf,wedge.alpha,chart,part)
+            return _checked_coefficients(component(:soft),component(:hard))
+        end
+        bm,bp=pf-hf,pf+hf
+        u,v=_grazing_sine(bm,1,nf,wedge.alpha),_grazing_sine(bm,-1,nf,wedge.alpha)
+        r,t=_grazing_sine(bp,1,nf,wedge.alpha),_grazing_sine(bp,-1,nf,wedge.alpha)
+        any(_primal_iszero,(u,v,r,t)) && throw(GrazingDomainError(
+            "infinite-distance kernel is at a cotangent pole; use pec_wedge_DsDh"))
+        scale=C*_stable_sin_pi_over_n(nf)
+        return _checked_coefficients(-scale*sin(pf/nf)*sin(hf/nf)/u/v/r/t,scale/u/v+scale/r/t)
+    end
     acc_g = zero(C)
     p_plus = zero(C)
     p_minus = zero(C)
@@ -835,7 +1045,7 @@ function _farfield_pec_DsDh(wedge::Wedge, phi, h, k)
     acc_ds =
         -_stable_sin_pi_over_n(n) * sin(phi / n) * sin(h / n) /
         (p_plus * p_minus)
-    return (C * acc_ds, C * acc_g)
+    return _checked_coefficients(C * acc_ds, C * acc_g)
 end
 
 function _grazing_fail(wedge, ang, k, L, report, on_fail::Symbol)

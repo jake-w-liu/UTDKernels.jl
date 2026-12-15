@@ -81,6 +81,7 @@ function wedge_transition_args(
     gj_vals = ntuple(4) do j
         Nj = terms.Nj[j]
         bj = terms.beta[j]
+        _kp_reduce_image(Nj,n) && return sin(_kp_transition_numerator(j,terms,n)/2)
         _regime_signed_coordinate(2 * n * π * Nj - bj)
     end
 

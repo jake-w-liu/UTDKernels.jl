@@ -13,6 +13,20 @@ using SpecialFunctions: besselj, hankelh2
 """Unit-vector convenience: direction angle -> (cos, sin)."""
 @inline _dir(theta::Real) = (cos(theta), sin(theta))
 
+# In a supplied Cartesian offset, -0 records an underflowed
+# negative offset. An exact pole always has the +0 convention.
+@inline function _wedge_negative_offset(offset,detunings)
+    x=UTDKernels._primal_value(offset)
+    return detunings!==nothing ? signbit(x) : x<0
+end
+
+# Only these images supply the direct and two single-reflection GO rays.
+# A neighboring KP image can enter the same window at a nearly flat wedge.
+@inline _primary_image(j,Nj) = Nj[j]==(j==3 ? 1 : 0)
+@inline _wedge_image_transition(terms,j,threshold) =
+    _primary_image(j,terms.Nj) &&
+    UTDKernels._kp_near_transition(terms.psi[j],terms.aj[j],threshold)
+
 """
     wedge_go_visibility(phi,phip,n;detunings=nothing)
 
@@ -27,16 +41,16 @@ function wedge_go_visibility(phi::Real,phip::Real,n::Real;detunings=nothing)
     incident=abs(UTDKernels._primal_value(phi-phip))<=pi
     reflection0=UTDKernels._primal_value(phi+phip)<=pi
     reflectionn=UTDKernels._primal_value(phi+phip-(2n-1)*pi)>=0
+    threshold=UTDKernels._kp_transition_threshold(phi,phip,n)
     for j in 1:4
         offset=detunings===nothing ? UTDKernels._kp_transition_detuning(j,terms,n) : detunings[j]
-        threshold=sqrt(eps(typeof(float(UTDKernels._primal_value(offset)))))
-        if abs(UTDKernels._primal_value(terms.aj[j]))<=threshold && abs(UTDKernels._primal_value(sin(terms.psi[j])))<=threshold
+        if _wedge_image_transition(terms,j,threshold)
             if j<=2
-                incident=UTDKernels._primal_value(offset)>=0
+                incident=!_wedge_negative_offset(offset,detunings)
             elseif j==3
-                reflectionn=UTDKernels._primal_value(offset)>=0
+                reflectionn=!_wedge_negative_offset(offset,detunings)
             else
-                reflection0=UTDKernels._primal_value(offset)>=0
+                reflection0=!_wedge_negative_offset(offset,detunings)
             end
         end
     end
@@ -54,6 +68,8 @@ Visibility follows the standard two-face sectors. At an exact transition the
 shared positive local-pole convention assigns the lit GO constituent, so its
 jump cancels the corresponding regularized diffraction term. Supply the same
 Cartesian `detunings` to this function and coefficient evaluation.
+For `n < 1` other KP images may cross the interior. This three-ray
+tuple contains only the direct ray and the two single reflections.
 """
 function wedge_go_terms(phi::Real, phip::Real, n::Real, k::Real, s::Real,
                         pol::Symbol;detunings=nothing)
@@ -83,10 +99,12 @@ function wedge_pair_terms(phi::Real, phip::Real, n::Real, k::Real, L::Real; detu
     L > 0 && (isfinite(L) || isinf(L)) || throw(ArgumentError("L must be positive and finite or +Inf"))
     terms = UTDKernels.kp_four_terms(phi, phip, n)
     detunings === nothing || (length(detunings)==4 && all(isfinite,detunings)) || throw(ArgumentError("detunings must contain four finite local offsets"))
+    threshold=UTDKernels._kp_transition_threshold(phi,phip,n)
     values = ntuple(4) do j
+        offset=detunings===nothing ? UTDKernels._kp_transition_detuning(j,terms,n) : detunings[j]
         UTDKernels._cot_F_regularized(terms.psi[j],terms.aj[j],k,L;
-            n=n, detuning=detunings === nothing ? UTDKernels._kp_transition_detuning(j,terms,n) : detunings[j],
-            scale=inv(sqrt(k)))
+            n=n, detuning=offset, negative_side=_wedge_negative_offset(offset,detunings),
+            transition_threshold=threshold, scale=inv(sqrt(k)))
     end
     prototype = complex(zero(float(phi)) + zero(float(phip)) + zero(float(n)) +
                         zero(float(k)) + zero(float(L)))
@@ -394,11 +412,12 @@ function vertex_wedge(p::PolygonScatterer, j::Int)
     xn, yn = p.verts[jn]
     a0 = UTDKernels._study_angle2((x,y), (xp,yp))
     an = UTDKernels._study_angle2((x,y), (xn,yn))
-    n = mod(an - a0, 2pi) / pi
+    n = _wrap2pi(an - a0) / pi
     return (; a0=a0, an=an, n=n, r=(x, y), rp=(xp, yp), rn=(xn, yn))
 end
 
-_wrap2pi(t) = mod(t, 2pi)
+# Preserve the precision of the measured bearings through the pole decision.
+_wrap2pi(t) = mod(t, UTDKernels._typed_two_pi(t))
 
 """Local angle of a global bearing `b` measured from the 0-face."""
 @inline _local_angle(b, a0) = _wrap2pi(b - a0)
@@ -414,7 +433,7 @@ end
 
 function vertex_visible(p::PolygonScatterer, j::Int, point)
     w = vertex_wedge(p, j)
-    bearing = UTDKernels._study_angle2(w.r,point)
+    bearing = UTDKernels._study_angle2(_polygon_receiver(w.r,point)...)
     return _local_angle(bearing, w.a0) < w.n * pi
 end
 
@@ -494,34 +513,66 @@ function ray_segment_intersection(point, dirv, a, b)
     return (;t=scale*numerator_t/det,tau=numerator_a/det,inside,forward)
 end
 
-function _incident_blocked_wide(p::PolygonScatterer,point,d_src)
-    values=(point...,d_src...,(v for vertex in p.verts for v in vertex)...)
-    primals=map(UTDKernels._primal_value,values)
-    powers=[exponent(abs(v)) for v in primals if !iszero(v)]
-    stored=maximum(UTDKernels._curvature_stored_precision(v) for v in primals)
-    bits=max(256,2stored+maximum(powers)-minimum(powers)+128)
-    bits<=8192 || throw(ArgumentError("geometric ray predicate exceeds the bounded 8192-bit workspace"))
+# Preserve an exact component when conversion would round it onto a
+# tangent. Ordinary floating-point queries keep the native determinant.
+@inline _polygon_component(x) = float(x)
+@inline function _polygon_component(x::Union{Integer,Rational})
+    y=float(x)
+    return x==y ? y : x
+end
+@inline _polygon_exact_query(v) =
+    !(_polygon_component.(UTDKernels._primal_value.(v)) isa NTuple{2,AbstractFloat})
+function _polygon_exact_displacement(point,base)
+    Q=Rational{BigInt}
+    return Q.(_polygon_component.(UTDKernels._primal_value.(point))).-
+           Q.(UTDKernels._primal_value.(base))
+end
+
+# A receiver can round to the vertex while their difference is
+# representable. Subtract first and use this chart for both angle and range.
+@inline function _polygon_receiver(base,point)
+    length(point)==2 || return base,point
+    p=(point[1],point[2])
+    p isa NTuple{2,Real} && _polygon_exact_query(p) &&
+        all(UTDKernels._number_isfinite,p) || return base,point
+    return _polygon_local_receiver(base,p)
+end
+@noinline function _polygon_local_receiver(base,p)
+    u=_polygon_exact_displacement(p,base)
+    ax,ay,x,y=promote(float.((base...,p...))...)
+    offset=(x-ax,y-ay)
+    primal=UTDKernels._primal_value.(offset)
+    local_point=(offset.-primal).+oftype.(primal,u)
+    return zero.(local_point),local_point
+end
+
+@noinline function _polygon_cross_sign(a,b,c,d)
+    Q=Rational{BigInt}
+    u,v=Q.(a).-Q.(b),Q.(c).-Q.(d)
+    return Int(sign(u[1]*v[2]-u[2]*v[1]))
+end
+
+# Sign of cross(a-b, c-d) on the original coordinates. Two rounded
+# differences on each product are included in the native 8eps bound.
+# An underflowed product, overflow or uncertain sign takes the wide path.
+@inline function _polygon_cross_sign(a::NTuple{2,AbstractFloat},b::NTuple{2,AbstractFloat},
+                                     c::NTuple{2,AbstractFloat},d::NTuple{2,AbstractFloat})
+    # Promote *before* subtracting. Either displacement can otherwise
+    # carry a much larger error than the precision of the determinant.
+    ax,ay,bx,by,cx,cy,dx,dy=promote(a...,b...,c...,d...)
+    ax isa BigFloat && return _polygon_cross_sign_wide(a,b,c,d)
+    u,v=(ax-bx,ay-by),(cx-dx,cy-dy)
+    det,certified=_cartesian_cross_native(u,v)
+    if certified && abs(det)>=floatmin(typeof(det))
+        return Int(sign(det))
+    end
+    return _polygon_cross_sign_wide(a,b,c,d)
+end
+@noinline function _polygon_cross_sign_wide(a,b,c,d)
+    _,bits=_cartesian_controls((a...,b...,c...,d...))
     return setprecision(BigFloat,bits) do
-        px,py=BigFloat.(UTDKernels._primal_value.(point))
-        dx,dy=BigFloat.(UTDKernels._primal_value.(d_src))
-        lower=BigFloat(0);upper=BigFloat(Inf)
-        for f in eachindex(p.verts)
-            a=p.verts[f];b=p.verts[mod1(f+1,length(p.verts))]
-            ax,ay=BigFloat.(UTDKernels._primal_value.(a))
-            bx,by=BigFloat.(UTDKernels._primal_value.(b))
-            ex,ey=bx-ax,by-ay
-            q=ex*(py-ay)-ey*(px-ax)
-            slope=ex*dy-ey*dx
-            if iszero(slope)
-                q>0 || return false
-            elseif slope>0
-                lower=max(lower,-q/slope)
-            else
-                upper=min(upper,-q/slope)
-            end
-            lower<upper || return false
-        end
-        return lower<upper && upper>0
+        u,v=BigFloat.(a).-BigFloat.(b),BigFloat.(c).-BigFloat.(d)
+        Int(sign(u[1]*v[2]-u[2]*v[1]))
     end
 end
 
@@ -529,32 +580,33 @@ end
 A tangent ray touching only a vertex or facet does not block the incident GO.
 """
 function incident_blocked(p::PolygonScatterer, point, d_src)
-    length(point)==2 && length(d_src)==2 && all(isfinite,point) && all(isfinite,d_src) || throw(ArgumentError("point and source direction need two finite components"))
-    max(abs(d_src[1]),abs(d_src[2]))>0 || throw(ArgumentError("source direction must be nonzero"))
-    scale=maximum(max(abs(v[1]-point[1]),abs(v[2]-point[2])) for v in p.verts)
-    iszero(scale) && throw(ArgumentError("point and polygon have zero geometric scale"))
-    lower=zero(scale);upper=oftype(scale,Inf)
-    for f in eachindex(p.verts)
-        a=p.verts[f];b=p.verts[mod1(f+1,length(p.verts))]
-        ar=((a[1]-point[1])/scale,(a[2]-point[2])/scale)
-        br=((b[1]-point[1])/scale,(b[2]-point[2])/scale)
-        edge=(br[1]-ar[1],br[2]-ar[2])
-        q=_cross2(edge,(-ar[1],-ar[2]))
-        slope=_cross2(edge,d_src)
-        if iszero(UTDKernels._primal_value(slope)) || iszero(UTDKernels._primal_value(q))
-            return _incident_blocked_wide(p,point,d_src)
-        elseif slope>0
-            lower=max(lower,-q/slope)
-        else
-            upper=min(upper,-q/slope)
+    length(point)==2 && length(d_src)==2 && all(isfinite,point) && all(isfinite,d_src) ||
+        throw(ArgumentError("point and source direction need two finite components"))
+    x=_polygon_component.(UTDKernels._primal_value.((point[1],point[2])))
+    d=_polygon_component.(UTDKernels._primal_value.((d_src[1],d_src[2])))
+    any(!iszero,d) || throw(ArgumentError("source direction must be nonzero"))
+    # The supporting line meets the open polygon iff vertices lie on
+    # both sides. On the CCW boundary its exit edge crosses from negative
+    # to nonnegative. At that edge, x must lie in the open interior
+    # half-plane for the exit to be ahead of x. No intersection distances
+    # are divided by a nearly parallel slope.
+    origin=zero.(d)
+    a=UTDKernels._primal_value.(last(p.verts))
+    side=_polygon_cross_sign(d,origin,a,x)
+    positive=side>0
+    exited=false
+    for vertex in p.verts
+        b=UTDKernels._primal_value.(vertex)
+        next_side=_polygon_cross_sign(d,origin,b,x)
+        positive |= next_side>0
+        if side<0 && next_side>=0
+            _polygon_cross_sign(b,a,x,a)>0 || return false
+            exited=true
         end
-        R=typeof(float(UTDKernels._primal_value(lower)))
-        if isfinite(upper) && abs(upper-lower)<=32eps(R)*max(one(lower),abs(lower),abs(upper))
-            return _incident_blocked_wide(p,point,d_src)
-        end
-        lower<upper || return false
+        exited && positive && return true
+        a,side=b,next_side
     end
-    return lower<upper && upper>0
+    return false
 end
 
 """
@@ -566,8 +618,11 @@ source. Field assemblers share this visibility decision and match phase at the
 recorded facet anchor.
 """
 function polygon_go_rays(p::PolygonScatterer, point, beta_src::Real)
-    all(isfinite, (point[1], point[2], beta_src)) || throw(ArgumentError("point and source bearing must be finite"))
+    length(point)==2 && all(UTDKernels._number_isfinite, (point[1], point[2], beta_src)) ||
+        throw(ArgumentError("point and source bearing must be finite"))
     d_src = _dir(beta_src)
+    x=UTDKernels._primal_value.((point[1],point[2]))
+    s=UTDKernels._primal_value.(d_src)
     fd0 = facet_data(p, firstindex(p.verts))
     nd0 = fd0.n[1] * d_src[1] + fd0.n[2] * d_src[2]
     r0 = (d_src[1]-2nd0*fd0.n[1], d_src[2]-2nd0*fd0.n[2])
@@ -575,14 +630,11 @@ function polygon_go_rays(p::PolygonScatterer, point, beta_src::Real)
     reflections = typeof(template)[]
     for f in eachindex(p.verts)
         fd = facet_data(p, f)
+        _polygon_reflection_visible(x,s,UTDKernels._primal_value.(fd.a),
+                                    UTDKernels._primal_value.(fd.b)) || continue
         ndot = fd.n[1] * d_src[1] + fd.n[2] * d_src[2]
-        ndot <= 0 && continue
         r_src = (d_src[1] - 2ndot * fd.n[1], d_src[2] - 2ndot * fd.n[2])
-        hit = ray_segment_intersection(point, r_src, fd.a, fd.b)
-        hit === nothing && continue
-        if hit.forward && hit.inside
-            push!(reflections, (; facet=f, normal=fd.n, anchor=fd.a, source_bearing=r_src))
-        end
+        push!(reflections, (; facet=f, normal=fd.n, anchor=fd.a, source_bearing=r_src))
     end
     return (; direct=!incident_blocked(p, point, d_src), reflections)
 end
@@ -596,12 +648,49 @@ are formed from Cartesian ray determinants, sharing the sidedness used by
 """
 function polygon_transition_detunings(p::PolygonScatterer,j::Int,point,beta_src::Real)
     w=vertex_wedge(p,j)
-    phi=_local_angle(UTDKernels._study_angle2(w.r,point),w.a0)
+    origin,receiver=_polygon_receiver(w.r,point)
+    phi=_local_angle(UTDKernels._study_angle2(origin,receiver),w.a0)
     phip=_local_angle(beta_src,w.a0)
     face0=(w.rp[1]-w.r[1],w.rp[2]-w.r[2])
     facen=(w.rn[1]-w.r[1],w.rn[2]-w.r[2])
-    observer=(point[1]-w.r[1],point[2]-w.r[2])
-    return wedge_cartesian_detunings(phi,phip,w.n,face0,facen,observer,_dir(beta_src))
+    observer=(float(receiver[1])-origin[1],float(receiver[2])-origin[2])
+    points=(w.r,w.rp,w.rn,(point[1],point[2]))
+    return _wedge_cartesian_detunings(phi,phip,w.n,face0,facen,observer,_dir(beta_src),points)
+end
+
+# TwoDiff residual of the represented subtraction d = a - b.
+@inline function _polygon_exact_difference(a,b,d)
+    t=d.-a
+    return all(iszero,(a.-(d.-t)).-(b.+t))
+end
+
+# Keep the two components on the same integer grid. Rounding the point
+# before subtraction could lose a tiny separation from a vertex. A common
+# positive multiplier preserves angles and all live local rotations.
+@noinline function _polygon_integer_ray(point,base)
+    u=_polygon_exact_displacement(point,base)
+    scale=lcm(denominator(u[1]),denominator(u[2]))
+    return numerator(scale*u[1]),numerator(scale*u[2]),scale
+end
+
+# A near-pole angle must use the same unrounded displacements as the
+# closed reflected segment. Resolve the sign before narrowing, including
+# offsets that are smaller than the output's first subnormal.
+function _polygon_wide_offset(j,base,tip,point,source,n,Nj)
+    values=(base...,tip...,point...,source...,n)
+    ray=_polygon_exact_query(point) ? _polygon_integer_ray(point,base) : ()
+    C=typeof(sum(zero(float(value)) for value in values))
+    return _cartesian_wide((values...,ray...),C) do v
+        ax,ay,bx,by,x,y,sx,sy,nw=v
+        e=(bx-ax,by-ay)
+        o=(x-ax,y-ay)
+        if !isempty(ray)
+            o=(v[10],v[11]).+v[12].*(o.-UTDKernels._primal_value.(o))
+        end
+        _primary_image(j,Nj) || return _wedge_shifted_work(j,nw,e,o,(sx,sy),Nj)
+        deviation=_wedge_cartesian_deviation(_wedge_cartesian_angle_work,j,e,e,o,(sx,sy))
+        (isodd(j) ? deviation : -deviation)/(2nw)+zero(nw)
+    end
 end
 
 function _validate_wedge_cartesian(phi,phip,n,face0,facen,observer,source)
@@ -611,27 +700,233 @@ function _validate_wedge_cartesian(phi,phip,n,face0,facen,observer,source)
     return nothing
 end
 
-function _wedge_cartesian_choices(terms,detunings)
-    return ntuple(4) do term
-        R=typeof(float(UTDKernels._primal_value(detunings[term])))
-        threshold=sqrt(eps(R))
-        abs(terms.aj[term])<=threshold && abs(sin(terms.psi[term]))<=threshold
+function _wedge_cartesian_choices(terms,detunings,
+                                  threshold=UTDKernels._kp_transition_threshold(detunings...))
+    return ntuple(j->_wedge_image_transition(terms,j,threshold),4)
+end
+
+# The three GO rays use the primary images only. Every KP image,
+# including a shifted image inside a narrow wedge, can be at a pole.
+function _wedge_offset_choices(terms,parent,threshold)
+    return ntuple(j->UTDKernels._kp_near_transition(terms.psi[j],terms.aj[j],threshold,
+        parent===nothing ? nothing : parent[j]),4)
+end
+
+# A face f maps the incident ray -s to the direction of -f² conj(s)
+# in complex planar notation. The signed angle to o is therefore
+# arg(-conj(f)² s o). Keep the original vectors through the determinant:
+# even a rounded unit normal to the diagonal can move a pole by one ulp.
+@inline function _wedge_two_products(a,b,c,d)
+    p,q=a*b,c*d
+    h=p+q
+    z=h-p
+    dh,dp,dq=(p-(h-z))+(q-z),fma(a,b,-p),fma(c,d,-q)
+    return h,dh+(dp+dq),iszero(dh)&&iszero(dp)&&iszero(dq)
+end
+
+@inline function _wedge_reflected_native(values)
+    fx,fy,sx,sy,ox,oy=Float64.(values)
+    c,dc,ce=_wedge_two_products(fy,fy,-fx,fx)
+    t=2fx*fy
+    dt=fma(2fx,fy,-t)
+    # If one coordinate of f² vanishes, only s*o determines the
+    # angle. One compensated determinant suffices even at exact zero.
+    if iszero(t) || abs(fx)==abs(fy)
+        x=_wedge_product_sum_work(sx,ox,-sy,oy)
+        y=_wedge_product_sum_work(sx,oy, sy,ox)
+        return c*y+t*x,c*x-t*y,true
+    end
+    x,dx,xe=_wedge_two_products(sx,ox,-sy,oy)
+    y,dy,ye=_wedge_two_products(sx,oy, sy,ox)
+    if ce && iszero(dt) && xe && ye
+        return _wedge_product_sum_work(c,y,t,x),_wedge_product_sum_work(c,x,-t,y),true
+    end
+    a,da,_=_wedge_two_products(c,y, t,x)
+    b,db,_=_wedge_two_products(c,x,-t,y)
+    sine=a+(da+((dc*y+c*dy)+(dt*x+t*dx)))
+    cosine=b+(db+((dc*x+c*dx)-(dt*y+t*dy)))
+    return sine,cosine,false
+end
+
+# The Cartesian workspace resolves every quadratic product and sum on
+# the input bit spans. A final fused product difference retains cancellation
+# between two such products without first rounding a reflected vector.
+@inline function _wedge_product_sum_work(a,b,c,d)
+    p=c*d
+    return fma(a,b,p)+fma(c,d,-p)
+end
+
+@inline function _wedge_rotation(x,y)
+    a,b=UTDKernels._primal_value(x),UTDKernels._primal_value(y)
+    return atan(a*y-b*x,a*x+b*y)
+end
+
+@inline function _wedge_reflected_products(values)
+    fx,fy,sx,sy,ox,oy=values
+    c,t=fy*fy-fx*fx,2fx*fy
+    x,y=sx*ox-sy*oy,sx*oy+sy*ox
+    return _wedge_product_sum_work(c,y,t,x),_wedge_product_sum_work(c,x,-t,y)
+end
+
+function _wedge_reflected_work(values)
+    theta=atan(_wedge_reflected_products(UTDKernels._primal_value.(values))...)
+    any(UTDKernels._number_contains_ad,values) || return theta
+    # Resolve the branch on the primal. Local rotations add exactly as
+    # angles and keep independent ray derivatives separate at all orders.
+    f,g,s,r,o,p=values
+    return theta+(_wedge_rotation(s,r)+_wedge_rotation(o,p)-2*_wedge_rotation(f,g))
+end
+
+@inline function _wedge_reflected_fast(values::NTuple{6,T}) where {T}
+    if T <: Union{Float16,Float32,Float64} &&
+       all(x->iszero(x) || 0x1p-192<=abs(x)<=0x1p192,values)
+        # Four binary64 factors, including their low bits, stay in range.
+        # The compensated sums leave O(eps²) absolute error on the product
+        # scale before final rounding. Widen whenever that can affect an
+        # angular ulp near the pole. No small angle is snapped to zero.
+        sine,cosine,certified=_wedge_reflected_native(values)
+        (certified || abs(sine)>64eps(Float64)*abs(cosine)) && return (sine,cosine)
+    end
+    return nothing
+end
+
+# Each homogeneous quadratic contains a fixed number of components
+# from each vector. Independent magnitudes cannot enlarge its bit span.
+_wedge_reflected_bits(values)=maximum(i->last(_cartesian_controls((values[i],values[i+1]))),(1,3,5))
+
+function _wedge_reflected_angle(values::NTuple{6,T}) where {T}
+    products=_wedge_reflected_fast(values)
+    products===nothing || return T(atan(products...))
+    bits=_wedge_reflected_bits(values)
+    return UTDKernels._shadow_stable_wide_value(T,bits,"reflected Cartesian angle") do
+        _wedge_reflected_work(map(UTDKernels._faddeeva_widen_bigfloat,values))
     end
 end
 
-function _wedge_cartesian_deviation(angle,term,face0,facen,observer,source)
-    # Keep original Cartesian differences for the sidedness shared with ray
-    # intersection; normalizing them independently can reverse an ULP offset.
-    bearing = if term<=2
-        source
-    else
-        face=term==3 ? facen : face0
-        unit=unit_direction2((zero(face[1]),zero(face[2])),face)
-        normal=term==3 ? (unit[2],-unit[1]) : (-unit[2],unit[1])
-        ndot=normal[1]*source[1]+normal[2]*source[2]
-        (source[1]-2ndot*normal[1],source[2]-2ndot*normal[2])
+# Use the same reflected determinant as the KP angle, before projecting
+# a small angle to a type in which its sign might be lost.
+function _wedge_reflected_side(e,s,o)
+    values=promote(float.(UTDKernels._primal_value.((e...,s...,o...)))...)
+    products=_wedge_reflected_fast(values)
+    products===nothing || return Int(sign(first(products)))
+    return setprecision(BigFloat,_wedge_reflected_bits(values)) do
+        Int(sign(first(_wedge_reflected_products(BigFloat.(values)))))
     end
-    return angle((-bearing[1],-bearing[2]),observer)
+end
+
+# With an illuminated CCW edge e and outgoing reflection r, cross(r,e)>0.
+# For x-a = t*r + u*e, the receiver is exterior iff t>0. The two endpoint
+# tests enforce u>=0 and u<=1, with the same closed poles as terms 3 and 4.
+function _polygon_reflection_visible(x,s,a,b)
+    _polygon_exact_query(x) &&
+        return _polygon_reflection_products(Rational{BigInt}.((_polygon_component.(x)...,s...,a...,b...)))
+    values=promote(float.((x...,s...,a...,b...))...)
+    px,py,sx,sy,ax,ay,bx,by=values
+    x,s,a,b=(px,py),(sx,sy),(ax,ay),(bx,by)
+    e,oa,ob=b.-a,x.-a,x.-b
+    if all(isfinite,(e...,oa...,ob...))
+        if _polygon_exact_difference(b,a,e) && _polygon_exact_difference(x,a,oa) &&
+           _polygon_exact_difference(x,b,ob)
+            return orientation2(s,e)>0 && orientation2(oa,e)>0 &&
+                _wedge_reflected_side(e,s,oa)>=0 && _wedge_reflected_side(e,s,ob)<=0
+        end
+        # Each rounded subtraction perturbs its vector by at most one
+        # relative ulp. Certify the two ordinary determinants and require
+        # angular separation for both reflected endpoints (two powers of
+        # the edge and one of the observer). These bounds never snap a side.
+        lit,lc=_cartesian_cross_native(s,e)
+        front,fc=_cartesian_cross_native(oa,e)
+        T=typeof(px)
+        if lc && fc && min(abs(lit),abs(front))>=floatmin(T)
+            lit>0 && front>0 || return false
+            u=_wedge_reflected_fast((e...,s...,oa...))
+            v=_wedge_reflected_fast((e...,s...,ob...))
+            if u!==nothing && v!==nothing && abs(u[1])>64eps(T)*abs(u[2]) &&
+               abs(v[1])>64eps(T)*abs(v[2])
+                return u[1]>0 && v[1]<0
+            end
+        end
+    end
+    return _polygon_reflection_wide(values)
+end
+
+# Re-form all differences from the original points on the same chart.
+@noinline function _polygon_reflection_wide(values)
+    _,bits=_cartesian_controls(values)
+    return setprecision(BigFloat,bits) do
+        _polygon_reflection_products(BigFloat.(values))
+    end
+end
+function _polygon_reflection_products(values)
+    x,y,sx,sy,ax,ay,bx,by=values
+    ex,ey=bx-ax,by-ay
+    sx*ey>sy*ex && (x-ax)*ey>(y-ay)*ex &&
+        first(_wedge_reflected_products((ex,ey,sx,sy,x-ax,y-ay)))>=0 &&
+        first(_wedge_reflected_products((ex,ey,sx,sy,x-bx,y-by)))<=0
+end
+
+function _wedge_cartesian_deviation(angle,term,face0,facen,observer,source)
+    term<=2 && return angle((-source[1],-source[2]),observer)
+    face=term==3 ? facen : face0
+    values=promote(float.((face...,source...,observer...))...)
+    all(UTDKernels._number_isfinite,values) || throw(ArgumentError(
+        "Cartesian edge directions and their derivatives must be finite"))
+    angle===_wedge_cartesian_angle_work && return _wedge_reflected_work(values)
+    return _wedge_reflected_angle(values)
+end
+
+# Reduce the angular difference or sum about the nearest multiple of
+# π/4 to the image. The rotation uses signs and sums only. An odd step
+# multiplies both coordinates by √2, which does not affect the angle.
+@inline function _wedge_rotate_eighth(ray,j)
+    x,y=ray
+    if isodd(j)
+        x,y=x-y,x+y
+    end
+    turn=mod(fld(j,2),4)
+    return turn==0 ? (x,y) : turn==1 ? (-y,x) : turn==2 ? (-x,-y) : (y,-x)
+end
+
+# With β = qπ/4 + γ and σ = ±1, the local numerator is
+# σγ + π(1 + σ(q/4 − 2nN)). Keep both terms in the same workspace:
+# the shift and γ can cancel even when the physical GO ray is remote.
+function _wedge_shifted_work(j,n,face0,observer,source,Nj)
+    sigma=isodd(j) ? 1 : -1
+    N=Nj[j]
+    q=round(Int,8*UTDKernels._primal_value(n)*N)-4sigma
+    rotated=_wedge_rotate_eighth(observer,-q)
+    gamma=if j<=2
+        _signed_angle2_work((source...,rotated...))
+    else
+        # The reflected helper already includes a half turn.
+        _wedge_reflected_work((face0...,source...,-rotated[1],-rotated[2]))
+    end
+    shift=((4+sigma*q)-8sigma*n*N)/4
+    return (sigma*gamma+shift*pi)/(2n)+zero(n)
+end
+
+# Recover the side before the angle or division can underflow. Recenter
+# just the zero primal to retain every derivative of the angular offset.
+function _wedge_cartesian_offset(j,deviation,n,face0,facen,observer,source,Nj)
+    if !_primary_image(j,Nj)
+        face=j<=2 ? source : face0
+        values=promote(float.((face...,source...,observer...,n))...)
+        return _cartesian_wide(values) do v
+            fx,fy,sx,sy,ox,oy,nw=v
+            _wedge_shifted_work(j,nw,(fx,fy),(ox,oy),(sx,sy),Nj)
+        end
+    end
+    sigma=j==1 || j==3 ? 1 : -1
+    offset=sigma*deviation/(2n)
+    if UTDKernels._primal_iszero(offset)
+        # The direct image propagates along -source. Its determinant
+        # has the opposite sign to orientation2(source,observer).
+        side = j<=2 ? -orientation2(source,observer) :
+               _wedge_reflected_side(j==3 ? facen : face0,source,observer)
+        negative=sigma*side<0
+        return negative ? -(-offset+zero(offset)) : offset+zero(offset)
+    end
+    return offset
 end
 
 @inline _wedge_cartesian_angle_work(a,b)=_signed_angle2_work((a...,b...))
@@ -646,18 +941,34 @@ the exterior wedge is counterclockwise from `face0` to `facen`. `observer`
 and `source` point from the edge toward the receiver and source. Vector
 magnitudes are immaterial. The supplied azimuths are used away from a pole;
 near a pole a shared Cartesian determinant retains the actual local side.
+A shifted image retains its KP index and dependence on the opening
+angle, even when its pole lies far from all three GO transitions.
+An exact pole has offset +0. A negative offset too small
+for the result type retains its side as -0.
 Pass the returned tuple as `detunings` to `wedge_coefficients`.
 """
 function wedge_cartesian_detunings(phi::Real,phip::Real,n::Real,face0,facen,observer,source)
+    return _wedge_cartesian_detunings(phi,phip,n,face0,facen,observer,source,nothing)
+end
+
+function _wedge_cartesian_detunings(phi,phip,n,face0,facen,observer,source,points)
     _validate_wedge_cartesian(phi,phip,n,face0,facen,observer,source)
     terms=UTDKernels.kp_four_terms(phi,phip,n)
     parent=ntuple(j->UTDKernels._kp_transition_detuning(j,terms,n),4)
-    choices=_wedge_cartesian_choices(terms,parent)
+    choices=_wedge_offset_choices(terms,parent,UTDKernels._kp_transition_threshold(phi,phip,n))
     return ntuple(4) do term
         if choices[term]
-            deviation=_wedge_cartesian_deviation(signed_angle2,term,face0,facen,observer,source)
-            sign=term==1 || term==3 ? 1 : -1
-            return sign*deviation/(2n)
+            if points!==nothing
+                base,prev,next,point=points
+                tip,face=term==3 && _primary_image(term,terms.Nj) ? (next,facen) : (prev,face0)
+                if _polygon_exact_query(point) || !_polygon_exact_difference(point,base,observer) ||
+                   (term>2 && !_polygon_exact_difference(tip,base,face))
+                    return _polygon_wide_offset(term,base,tip,point,source,n,terms.Nj)
+                end
+            end
+            deviation=_primary_image(term,terms.Nj) ?
+                _wedge_cartesian_deviation(signed_angle2,term,face0,facen,observer,source) : nothing
+            return _wedge_cartesian_offset(term,deviation,n,face0,facen,observer,source,terms.Nj)
         end
         return parent[term]
     end
@@ -667,20 +978,18 @@ end
 # primals are retained: live derivatives must be recomputed from original
 # factors, rather than widened after native geometry has lost a coefficient.
 function _wedge_detuning_reference(phi,phip,n,face0,facen,observer,source)
-    phi,phip,n=promote(float.((UTDKernels._primal_value(phi),
-                             UTDKernels._primal_value(phip),UTDKernels._primal_value(n)))...)
+    phi,phip,n=UTDKernels._primal_value.((phi,phip,n))
     face0,facen,observer,source=map(v->UTDKernels._primal_value.(v),(face0,facen,observer,source))
     _validate_wedge_cartesian(phi,phip,n,face0,facen,observer,source)
     terms=UTDKernels.kp_four_terms(phi,phip,n)
     parent_numerators=ntuple(j->UTDKernels._kp_transition_numerator(j,terms,n),4)
-    parent_detunings=ntuple(j->parent_numerators[j]/(2n),4)
-    cartesian=_wedge_cartesian_choices(terms,parent_detunings)
-    deviations=ntuple(j->cartesian[j] ?
+    parent_detunings=ntuple(j->UTDKernels._kp_transition_detuning(j,terms,n),4)
+    cartesian=_wedge_offset_choices(terms,parent_detunings,UTDKernels._kp_transition_threshold(phi,phip,n))
+    deviations=ntuple(j->cartesian[j] && _primary_image(j,terms.Nj) ?
         _wedge_cartesian_deviation(signed_angle2,j,face0,facen,observer,source) : nothing,4)
     detunings=ntuple(4) do j
         cartesian[j] || return parent_detunings[j]
-        sign=j==1 || j==3 ? 1 : -1
-        sign*deviations[j]/(2n)
+        _wedge_cartesian_offset(j,deviations[j],n,face0,facen,observer,source,terms.Nj)
     end
     return (;phi,phip,n,pi=oftype(parent_numerators[1],pi),Nj=terms.Nj,beta=terms.beta,
               cartesian,detunings,parent_detunings,deviations,parent_numerators)
@@ -704,10 +1013,24 @@ function _wedge_detunings_in_workspace(reference,phi,phip,n,face0,facen,observer
     end
     detunings=ntuple(4) do j
         reference.cartesian[j] || return parent_detunings[j]
-        deviation=_wedge_cartesian_deviation(_wedge_cartesian_angle_work,j,face0,facen,observer,source)
-        deviation=_wedge_carrier_center(deviation,reference.deviations[j])
-        sign=j==1 || j==3 ? 1 : -1
-        _wedge_carrier_center(sign*deviation/(2n),reference.detunings[j])
+        # Both incident terms depend on the same difference of azimuths.
+        # When one is the primary image, share its pre-division center
+        # so their sum has opening derivative −π/n² even in wide work.
+        primary=_primary_image(j,reference.Nj)
+        paired=j<=2 && reference.deviations[3-j]!==nothing
+        offset=if primary || paired
+            deviation=_wedge_cartesian_deviation(_wedge_cartesian_angle_work,j,face0,facen,observer,source)
+            anchor=primary ? reference.deviations[j] : reference.deviations[3-j]
+            deviation=_wedge_carrier_center(deviation,anchor)
+            sigma=isodd(j) ? 1 : -1
+            shift=primary ? zero(n) : 2*(1-sigma*n*reference.Nj[j])*pi
+            (sigma*deviation+shift)/(2n)
+        else
+            _wedge_shifted_work(j,n,face0,observer,source,reference.Nj)
+        end
+        center=reference.detunings[j]
+        iszero(center) && signbit(center) && return -_wedge_carrier_center(-offset,-center)
+        _wedge_carrier_center(offset,center)
     end
     return (;detunings,parent_detunings)
 end
@@ -760,10 +1083,11 @@ function polygon_total(p::PolygonScatterer, point, beta_src::Real,
         w = vertex_wedge(p, j)
         phip = _local_angle(beta_src, w.a0)
         phip >= w.n * pi && continue                # unlit vertex
-        bearing = UTDKernels._study_angle2(w.r,point)
+        origin,receiver = _polygon_receiver(w.r,point)
+        bearing = UTDKernels._study_angle2(origin,receiver)
         phi = _local_angle(bearing, w.a0)
         phi >= w.n * pi && continue                 # vertex cannot see point
-        s = UTDKernels._study_distance2(w.r, point)
+        s = UTDKernels._study_distance2(origin, receiver)
         c = wedge_coefficients(phi, phip, w.n, k, s; detunings=polygon_transition_detunings(p,j,point,beta_src))
         ud = if mode === :full
             pol === :soft ? c.Ds : c.Dh

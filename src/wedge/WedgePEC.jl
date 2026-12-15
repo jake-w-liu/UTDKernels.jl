@@ -18,12 +18,21 @@ const PEC_SIGMA_HARD = (+1, +1, +1, +1)
     return (Ds, Dh)
 end
 
-@inline function _transition_tolerances(::Type{T}) where {T<:Real}
-    # Use machine-precision-derived windows; avoid hand-tuned absolute values.
-    # a_j is quadratic in angular detuning, so sqrt(eps) is a practical
-    # threshold for "numerically at transition" in Float64 arithmetic.
-    τ = sqrt(eps(T))
-    return (τa = τ, τs = τ)
+# The original angular inputs set the precision of a pole decision. A wider
+# ray, wavenumber or distance cannot recover lost bits of either azimuth.
+@inline _kp_angular_eps(x) = eps(typeof(float(x)))
+@inline _kp_angular_eps(x::BigFloat) = ldexp(one(x), 1 - min(precision(x), precision(BigFloat)))
+@inline _kp_transition_threshold(angles...) =
+    sqrt(maximum(x -> _kp_angular_eps(_primal_value(x)), angles))
+
+# Beyond the first two periods the raw angle may contain no phase
+# information. Its remainder modulo π is the signed KP detuning.
+@inline _kp_phase(psi,offset) =
+    offset !== nothing && abs(_primal_value(psi)) > 5π/2 ? offset : psi
+
+@inline function _kp_near_transition(psi, a, threshold, offset=nothing)
+    return abs(_primal_value(a)) <= threshold &&
+           abs(sin(_primal_value(_kp_phase(psi,offset)))) <= threshold
 end
 
 @inline function _scaled_sqrt_product(x::T, y::T, z::T) where {T<:AbstractFloat}
@@ -67,6 +76,7 @@ end
     s = _kp_term_sign_pm(j)
     β = terms.beta[j]
     Nj = terms.Nj[j]
+    _kp_reduce_image(Nj,n) && return _kp_high_numerator(β,s,Nj,n,pi_value)
     period_pi = pi_value === nothing ? π : pi_value
     u = 2 * n * period_pi * Nj - β
     T = typeof(float(_primal_value(u)))
@@ -78,8 +88,11 @@ end
     return -s * (u - target)
 end
 
-@inline _kp_transition_detuning(j::Int, terms, n::Real) =
-    _kp_transition_numerator(j, terms, n) / (2 * n)
+@inline function _kp_transition_detuning(j::Int,terms,n::Real)
+    N=terms.Nj[j]
+    _kp_reduce_image(N,n) && return _kp_high_numerator(terms.beta[j],_kp_term_sign_pm(j),N,n,nothing,true)
+    return _kp_transition_numerator(j, terms, n)/(2n)
+end
 
 function _effective_angles_for_kp(wedge::Wedge, ang::RayAngles)
     alpha = wedge.alpha
@@ -172,14 +185,16 @@ function _cot_F_regularized(
     L::Number;
     n::Real = 1.0,
     detuning::Real = 0.0,
+    negative_side::Bool = _primal_value(detuning) < 0,
+    transition_threshold::Real = _kp_transition_threshold(psi, a),
     scale::Number = 1.0,
 )
     T = promote_type(Float64, typeof(float(real(psi))), typeof(float(real(a))),
                      typeof(float(real(k))), typeof(float(real(L))))
     CT = Complex{T}
-    τ = _transition_tolerances(T)
-    sin_psi = sin(psi)
-    near_transition = abs(a) <= τ.τa && abs(sin_psi) <= τ.τs
+    high = abs(_primal_value(psi)) > 5π/2 || _primal_value(n)<=0.5
+    phase = high ? detuning+zero(T) : psi
+    near_transition = _kp_near_transition(phase, a, transition_threshold)
 
     if isinf(L)
         # Exact infinite-distance (far-field) limit: F(kLa) -> 1, so
@@ -204,9 +219,9 @@ function _cot_F_regularized(
             # At a nonzero offset from the nearest pole, cot(psi) equals
             # cot(detuning). The local form avoids subtracting nearly equal
             # O(π) angles and must not be replaced by the exact-pole midpoint.
-            return scale * CT(cot(detuning))
+            return scale * CT(cot(high ? phase : detuning))
         end
-        return scale * CT(cot(psi))
+        return scale * CT(cot(phase))
     end
 
     if near_transition
@@ -224,8 +239,11 @@ function _cot_F_regularized(
                 "non-finite transition scale k*L"))
             safe_sqrt(product)
         end
-        side = _primal_value(detuning) < 0 ? -one(detuning) : one(detuning)
-        local_root = root_kL * (side * sin(n * detuning))
+        # A local sine can underflow in the angular precision while
+        # its product with the transition scale is of order one.
+        d = high ? phase : detuning
+        side = negative_side ? -one(d) : one(d)
+        local_root = root_kL * (side * sin(n * d))
         if _passive_supported_type(local_root) &&
            _primal_value(abs(local_root)) >= sqrt(PASSIVE_LARGE_RADIUS / 2)
             # Away from the transition in scaled coordinates, use the same
@@ -235,7 +253,7 @@ function _cot_F_regularized(
             if local_argument isa Real ||
                (_number_isfinite(local_argument) &&
                 is_passive_transition_argument(local_argument))
-                return (scale * cot(detuning)) * F_utd(local_argument)
+                return (scale * cot(d)) * F_utd(local_argument)
             end
         end
         z = (1 + im) * local_root
@@ -246,7 +264,7 @@ function _cot_F_regularized(
             throw(ArgumentError("wedge transition product does not support " *
                 "erfcx argument $(typeof(z))"))
         end
-        geometry = n * cos(detuning) * _sin_over_argument(n * detuning) / _sin_over_argument(detuning)
+        geometry = n * cos(d) * _sin_over_argument(n * d) / _sin_over_argument(d)
         # Apply the coefficient prefactor before a large transition amplitude:
         # the final boundary coefficient can fit even when cot(psi)*F does not.
         value = (side * sqrt(π) * (1 + im) * geometry * scaled_erfcx) *
@@ -256,8 +274,10 @@ function _cot_F_regularized(
         return value
     end
 
-    a_eval = a
-    angular_eval = psi
+    # For a narrow wedge the square can be subnormal or even zero in
+    # the input precision although its square root remains resolvable.
+    a_eval = high ? 2sin(n*phase)^2 : a
+    angular_eval = phase
     sin_eval = sin(angular_eval)
 
     # On an ordinary (non-pole) term with a finite positive real transition

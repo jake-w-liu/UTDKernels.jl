@@ -148,4 +148,518 @@ end
         end
     end
 end
+
+function reflection_oracle(f,s,o)
+    # Reflect the propagation vector in the line through f with an
+    # exact rational projection before measuring the signed angle.
+    a,b=Rational{BigInt}.(f)
+    u,v=Rational{BigInt}.((-s[1],-s[2]))
+    x,y=Rational{BigInt}.(o)
+    q=2*(a*u+b*v)
+    h=a*a+b*b
+    i,j=q*a-h*u,q*b-h*v
+    return atan(BigFloat(i*y-j*x),BigFloat(i*x+j*y))
+end
+
+@testset "Reflected Cartesian wedge rays at the pole and on each side" begin
+    for T in (Float16,Float32,Float64)
+        n=T(1.25)
+        x,z=one(T),zero(T)
+        for a in (x,inv(sqrt(T(2)))),h in (z,eps(T)/T(8),-eps(T)/T(8))
+            # Reflection in the diagonal exchanges components exactly.
+            d=F.wedge_cartesian_detunings(T(pi/2),T(pi),n,(x,z),(-a,-a),(h,x),(-x,z))
+            @test d[3] isa T && d[3]==-atan(h)/(2n)
+            d=F.wedge_cartesian_detunings(T(3pi/4),T(pi/4),n,(a,a),(z,-x),(-x,h),(z,x))
+            @test d[4] isa T && d[4]==atan(h)/(2n)
+        end
+
+        # Rotating the chart by an integer complex multiplier preserves
+        # the exact reflected ray. Scale each input independently.
+        lo,hi=floatmin(T),T(2)^((exponent(floatmax(T)) - 4))
+        for (u,v) in ((2,1),(-3,1),(1,-2)), (b,c,e) in ((x,x,x),(lo,hi,lo),(hi,lo,hi))
+            f0=(b*u,b*v)
+            fn=(b*(v-u),-b*(u+v))
+            s=(-c*u,-c*v)
+            for shift in (prevfloat,identity,nextfloat)
+                o=(shift(-e*v),e*u)
+                angle=reflection_oracle(fn,s,o)
+                d=F.wedge_cartesian_detunings(T(pi/2),T(pi),n,f0,fn,o,s)[3]
+                @test d≈T(angle)/(2n) rtol=4eps(T) atol=0
+                @test sign(d)==sign(angle)
+            end
+        end
+    end
+end
+
+@testset "Reflected Cartesian wedge rotations and mixed derivatives" begin
+    for scale in (0x1p-720,1e-220,1.,1e220,0x1p720)
+        function reflected(u,v,t)
+            f=(scale*(-1+u),scale*(-3+v))
+            o=(-1+t,2.)
+            return F.wedge_cartesian_detunings(pi/2,Float64(pi),1.25,(2.,1.),f,o,(-2.,-1.))[3]
+        end
+        # At f=(-1,-3), the angular differential is d arg(o) - 2 d arg(f).
+        # Decimal rescaling can change the represented slope by one ulp.
+        expected=reflection_oracle((-scale,-3scale),(-2.,-1.),(-1.,2.))
+        @test reflected(0.,0.,0.)==Float64(expected)/2.5
+        @test ForwardDiff.derivative(u->reflected(u,0.,0.),0.)≈-0.6/2.5 rtol=8eps()
+        @test ForwardDiff.derivative(u->ForwardDiff.derivative(
+            v->reflected(u,v,0.),0.),0.)≈-0.16/2.5 rtol=8eps()
+        @test iszero(ForwardDiff.derivative(u->ForwardDiff.derivative(
+            t->reflected(u,0.,t),0.),0.))
+    end
+end
+
+@testset "Oblique rays with rounded rotations and independent scales" begin
+    for angle in (0.217,1.743),h in (-1e-10,0.,1e-10)
+        ray(t)=(cos(angle+t),sin(angle+t))
+        f0,fn=ray(0.),ray(5pi/4)
+        p,q=3.,3pi/2-3+h
+        s,o=ray(p),ray(q)
+        expected=reflection_oracle(fn,s,o)
+        d=F.wedge_cartesian_detunings(q,p,1.25,f0,fn,o,s)[3]
+        @test d≈Float64(expected)/2.5 rtol=4eps() atol=0
+        @test sign(d)==sign(expected)
+    end
+    setprecision(BigFloat,192) do
+        a,b=ldexp(BigFloat(1),7000),ldexp(BigFloat(1),-7000)
+        q,p,n=BigFloat(pi)/2,BigFloat(pi),BigFloat(1.25)
+        f0,fn=(2a,a),(-a,-3a)
+        s,o=(-2b,-b),(-a,2a)
+        d=F.wedge_cartesian_detunings(q,p,n,f0,fn,o,s)[3]
+        @test precision(d)==192 && iszero(d)
+        ref=F._wedge_detuning_reference(q,p,n,f0,fn,o,s)
+        @test ref.cartesian[3] && ref.detunings[3]==d
+        # Mixed face coefficients restored only in the caller's workspace.
+        seed,scale=BigFloat(1e-320),BigFloat(1e300)
+        function work(u,v)
+            f=(a*(-1+u),a*(-3+seed*v))
+            return scale*F._wedge_detunings_in_workspace(ref,q,p,n,f0,f,o,s).detunings[3]
+        end
+        mixed=ForwardDiff.derivative(zero(a)) do u
+            ForwardDiff.derivative(v->work(u,v),zero(a))
+        end
+        @test mixed≈(-16*scale*seed)/(100*2n) rtol=64eps(BigFloat) atol=0
+    end
+end
+
+@testset "Polygon reflection at the two ends of a diagonal facet" begin
+    for T in (Float16,Float32,Float64), power in (-exponent(floatmax(T))+1,0,exponent(floatmax(T))-4)
+        z=zero(T)
+        a=ldexp(one(T),power)
+        # The reflected propagation is exactly (0,-1). Only the closed
+        # interval [0,a] reaches the first facet for a receiver at y=-a.
+        p=F.PolygonScatterer([(z,z),(a,a),(z,2a)])
+        reflected(x,y)=any(ray->ray.facet==1,F.polygon_go_rays(p,(x,y),z).reflections)
+        for x in (prevfloat(z),z,nextfloat(z),prevfloat(a),a,nextfloat(a))
+            @test reflected(x,-a)==(z<=x<=a)
+        end
+        @test !reflected(a/2,a/2)
+        @test !reflected(a/2,a)
+    end
+    # Keep nested source derivatives on a fixed visibility branch.
+    p=F.PolygonScatterer([(0.,0.),(1.,1.),(0.,2.)])
+    bearing(t)=only(F.polygon_go_rays(p,(.5,-1.),t).reflections).source_bearing
+    @test ForwardDiff.derivative(t->bearing(t)[1],0.)≈1. rtol=4eps()
+    @test ForwardDiff.derivative(t->ForwardDiff.derivative(u->bearing(u)[2],t),0.)≈-1. rtol=4eps()
+end
+
+@testset "Reflected endpoints retain the original point differences" begin
+    firstfacet(p,x)=any(r->r.facet==1,F.polygon_go_rays(p,x,0.).reflections)
+    # The first facet reflects vertically down from the origin. At r=1
+    # the displacement from the distant endpoint rounds onto the line.
+    a=2.0^54
+    p=F.PolygonScatterer([(-a,-a),(0.,0.),(-a,a)])
+    @test firstfacet(p,(0.,-1.))
+    @test !firstfacet(p,(0.,1.))
+    for pol in (:soft,:hard)
+        total(r)=F.polygon_total(p,(0.,-r),0.,30.,pol)
+        @test abs(total(nextfloat(1.))-total(1.))<64eps()
+    end
+
+    # The ray reflected by (1,2) travels along (3,−4). Perturbing x
+    # leaves the rounded displacement from either endpoint equal to (3,−4).
+    for (j,v) in ((1,[(-3.,0.),(-2.,2.),(-4.,2.)]),(2,[(-4.,-2.),(-3.,0.),(-4.,2.)]))
+        q=F.PolygonScatterer(v)
+        for h in (-2.0^-55,prevfloat(0.),0.,nextfloat(0.),2.0^-55)
+            x=(h,-4.)
+            d=F.polygon_transition_detunings(q,j,x,0.)[j+2]
+            lit=j==1 ? h>=0 : h<=0
+            @test firstfacet(q,x)==lit
+            @test signbit(d)==!lit
+            @test abs(d)≈(4abs(h)/25)/(2F.vertex_wedge(q,j).n) rtol=8eps()
+        end
+    end
+
+    # Rotating the facet by moving its first endpoint changes twice its
+    # bearing. The signed numerator is π/2−2atan(1−h), n=7/4 at h=0.
+    tilted(h)=F.PolygonScatterer([(0.,h),(1.,1.),(0.,2.)])
+    offset(h)=F.polygon_transition_detunings(tilted(h),1,(0.,-1.),0.)[3]
+    for h in (-2.0^-55,2.0^-55)
+        @test firstfacet(tilted(h),(0.,-1.))==(h>0)
+        @test offset(h)≈2h/7 rtol=8eps()
+        @test ForwardDiff.derivative(offset,h)≈2/7 rtol=8eps()
+        @test ForwardDiff.derivative(t->ForwardDiff.derivative(offset,t),h)≈
+              2/7+8/(49π) rtol=8eps()
+    end
+end
+
+@testset "Signed Cartesian reflection below the detuning range" begin
+    for j in (3,4), h in (prevfloat(0.),0.,nextfloat(0.))
+        q,p,n=j==3 ? (pi/2,Float64(pi),1.25) : (3pi/4,pi/4,1.25)
+        rays(x)=j==3 ? ((1.,0.),(-1.,-1.),(x,2.),(-1.,0.)) :
+                        ((1.,1.),(0.,-1.),(-2.,x),(0.,1.))
+        offsets(x)=F.wedge_cartesian_detunings(q,p,n,rays(x)...)
+        dark=j==3 ? h>0 : h<0
+        d=offsets(h)
+        @test iszero(d[j]) && signbit(d[j])==dark
+        @test ForwardDiff.derivative(x->offsets(x)[j],h)==(j==3 ? -0.2 : 0.2)
+        go=F.wedge_go_visibility(q,p,n;detunings=d)
+        @test (j==3 ? go.reflectionn : go.reflection0)==!dark
+        ref=F._wedge_detuning_reference(q,p,n,rays(h)...)
+        @test isequal(d[j],ref.detunings[j])
+        setprecision(BigFloat,512) do
+            wide=map(v->BigFloat.(v),rays(h))
+            work=F._wedge_detunings_in_workspace(ref,BigFloat(q),BigFloat(p),BigFloat(n),wide...)
+            @test iszero(work.detunings[j]) && signbit(work.detunings[j])==dark
+        end
+    end
+    # The first reflected pole has an exact zero and two nonzero offsets
+    # that round to zero. Each GO jump must cancel its diffraction jump.
+    p=F.PolygonScatterer([(0.,0.),(1.,1.),(0.,2.)])
+    for pol in (:soft,:hard)
+        total(x)=F.polygon_total(p,(x,-1.),0.,2pi,pol)
+        for x in (prevfloat(0.),nextfloat(0.))
+            @test abs(total(x)-total(0.))<64eps()
+        end
+    end
+end
+
+@testset "Direct incident pole on each side below the offset range" begin
+    for j in (1,2), h in (prevfloat(0.),0.,nextfloat(0.))
+        q,p,n=j==1 ? (pi/4,5pi/4,1.5) : (5pi/4,pi/4,1.5)
+        # The local o face points down and right. The incident propagation
+        # is ±x, so projection onto the normal to the shadow ray is exact.
+        rays(x)=((1.,-1.),(-1.,-1.),(j==1 ? 2. : -2.,x),(j==1 ? -1. : 1.,0.))
+        offsets(x)=F.wedge_cartesian_detunings(q,p,n,rays(x)...)
+        d=offsets(h)
+        go(x)=F.wedge_go_visibility(q,p,n;detunings=offsets(x)).incident
+        dif(x)=F.wedge_pair_terms(q,p,n,4.,1.;detunings=offsets(x))[1]
+        @test iszero(d[j]) && signbit(d[j])==(h<0)
+        @test go(h)==(h>=0)
+        @test dif(h) ≈ dif(1e-17*sign(h)) rtol=64eps()
+        @test ForwardDiff.derivative(x->offsets(x)[j],h)≈1/6
+        ref=F._wedge_detuning_reference(q,p,n,rays(h)...)
+        @test isequal(d[j],ref.detunings[j])
+        setprecision(BigFloat,512) do
+            wide=map(v->BigFloat.(v),rays(h))
+            work=F._wedge_detunings_in_workspace(ref,BigFloat(q),BigFloat(p),BigFloat(n),wide...)
+            @test iszero(work.detunings[j]) && signbit(work.detunings[j])==(h<0)
+        end
+    end
+end
+
+@testset "Angular precision governs GO, KP and the far-field pole together" begin
+    # The four boundary rays in order are +x, -x, +y and -x.
+    for T in (Float16,Float32,Float64), j in 1:4
+        x,z=one(T),zero(T)
+        q,p,n=T.(((pi/4,5pi/4,1.5),(5pi/4,pi/4,1.5),
+                  (pi/2,pi,1.25),(3pi/4,pi/4,1.25))[j])
+        rays(h)=j<=2 ? ((x,-x),(-x,-x),(j==1 ? 2x : -2x,h),(j==1 ? -x : x,z)) :
+                j==3 ? ((x,z),(-x,-x),(h,2x),(-x,z)) :
+                       ((x,x),(z,-x),(-2x,h),(z,x))
+        offsets(h)=F.wedge_cartesian_detunings(q,p,n,rays(h)...)
+        dark=j==3 ? nextfloat(z) : prevfloat(z)
+        d0,d1=offsets(z),offsets(dark)
+        @test isequal(d0[j],z) && isequal(d1[j],-z)
+        for pol in (:hard,:soft)
+            function fields(d)
+                go=sum(F.wedge_go_terms(q,p,n,4x,x,pol;detunings=d))
+                c=F.wedge_coefficients(q,p,n,4x,x;detunings=d)
+                return go,(pol===:hard ? c.Dh : c.Ds)*cis(-4x)
+            end
+            a,b=fields(d0),fields(d1)
+            @test abs(a[1]-b[1])≈1 rtol=8eps(T)
+            @test abs(sum(a)-sum(b))<8eps(T)
+        end
+        @test_throws DomainError F.wedge_pair_terms(q,p,n,4.,Inf;detunings=d0)
+        # The regular partner cancels in the difference of the two sides.
+        pair(h,L)=F.wedge_pair_terms(q,p,n,4.,L;detunings=offsets(h))[j<=2 ? 1 : 2]
+        side=j==3 ? -1 : 1
+        h=eps(T)
+        expected=cot(side*atan(Float64(h),2.)/(2Float64(n)))
+        @test real(pair(h,Inf)-pair(-h,Inf))≈expected rtol=8eps(T)
+        # dδ/dh = side/(4n). The scaled pole derivative is -4i*n²*sqrt(k)*L.
+        @test ForwardDiff.derivative(t->imag(pair(t,1.)),dark)≈-2side*n rtol=8eps(T)
+    end
+    # Widening a Cartesian offset or only one angle must not change its side.
+    for (q,p,n) in ((Float32(pi/2),Float32(pi),1.25f0),
+                     (Float32(pi/2),Float64(pi),1.25),
+                     (pi/2,Float32(pi),1.25))
+        rays=((1.,0.),(-1.,-1.),(nextfloat(0.),2.),(-1.,0.))
+        d=F.wedge_cartesian_detunings(q,p,n,rays...)
+        ref=F._wedge_detuning_reference(q,p,n,rays...)
+        @test isequal(d[3],-0.) && isequal(d[3],ref.detunings[3])
+        @test !F.wedge_go_visibility(q,p,n;detunings=d).reflectionn
+        @test_throws DomainError F.wedge_pair_terms(q,p,n,4.,Inf;detunings=d)
+    end
+    for T in (Float16,Float32), pol in (:soft,:hard)
+        z,x=zero(T),one(T)
+        polygon=F.PolygonScatterer([(z,z),(x,x),(z,2x)])
+        total(h)=F.polygon_total(polygon,(h,-x),z,4x,pol)
+        @test abs(total(prevfloat(z))-total(z))<8eps(T)
+    end
+end
+
+@testset "Adjacent KP images at a flat wedge" begin
+    # The direct angles are π-3t apart. The two local offsets therefore
+    # contain 3t/(2n) and (π(1−n)−3t/2)/n in either order.
+    t=1e-9
+    a,b=(cos(t),sin(t)),(-cos(2t),sin(2t))
+    f0=(1.,0.)
+    fn(n)=(-cospi(n-1),-sinpi(n-1))
+    for j in 1:2
+        q,p,o,s=j==1 ? (t,pi-2t,a,b) : (pi-2t,t,b,a)
+        offsets(n)=F.wedge_cartesian_detunings(q,p,n,f0,fn(n),o,s)
+        for n in (1-1e-10,1.,1+1e-10)
+            d=offsets(n)
+            @test F.wedge_go_visibility(q,p,n;detunings=d).incident
+            @test d[j]≈1.5t/n rtol=4eps()
+            @test d[3-j]≈(pi*(1-n)-1.5t)/n rtol=4eps()
+            @test ForwardDiff.derivative(x->sum(offsets(x)[1:2]),n)≈-pi/n^2 rtol=4eps()
+            ref=F._wedge_detuning_reference(q,p,n,f0,fn(n),o,s)
+            work(x)=F._wedge_detunings_in_workspace(ref,BigFloat(q),BigFloat(p),x,
+                    BigFloat.(f0),fn(x),BigFloat.(o),BigFloat.(s)).detunings
+            @test ForwardDiff.derivative(x->sum(work(x)[1:2]),BigFloat(n))≈
+                  -big(pi)/BigFloat(n)^2 rtol=4eps(BigFloat)
+        end
+    end
+    # The neighboring image must not reverse the direct GO switch.
+    n=1+t
+    for h in (-t/1024,0.,t/1024)
+        q,p=t+h,pi+t
+        d=F.wedge_cartesian_detunings(q,p,n,f0,fn(n),(cos(q),sin(q)),(-a[1],-a[2]))
+        @test F.wedge_go_visibility(q,p,n;detunings=d).incident==(h>=0)
+        @test d[2]<0
+    end
+    # Round a Cartesian slope at the neighboring image, where subtraction
+    # of two rounded angles would incorrectly create an exact pole.
+    n=1-t
+    x=1-n
+    y=Float64(tan(2big(pi)*BigFloat(x)-atan(BigFloat(x))))
+    for v in (prevfloat(y),y,nextfloat(y))
+        d=F.wedge_cartesian_detunings(atan(x),atan(v,-1.),n,f0,fn(n),(1.,x),(-1.,v))
+        exact=(2big(pi)*BigFloat(x)-atan(BigFloat(x))-atan(BigFloat(v)))/(2BigFloat(n))
+        @test d[2]==Float64(exact)
+    end
+end
+
+@testset "Stored precision of a widened angular chart" begin
+    q,p,n=setprecision(BigFloat,64) do
+        BigFloat(pi)/2,BigFloat(pi),BigFloat(1.25)
+    end
+    d=F.wedge_cartesian_detunings(q,p,n,(1.,0.),(-1.,-1.),(1e-100,2.),(-1.,0.))
+    @test d[3]<0 && !F.wedge_go_visibility(q,p,n;detunings=d).reflectionn
+end
+
+@testset "Open incident interval at a nearly parallel edge" begin
+    # For this CCW triangle, a line nearly parallel to the lower face
+    # either misses the corner or crosses the strict interior. Direct
+    # half-plane clipping on the exact binary inputs gives these signs.
+    for (lastpoint,y,d,blocked) in (
+        ((-1.,5.),1.500000000000001,(-0.7071067811865468,-0.7071067811865482),true),
+        ((-2.,1.),1.5000000000000004,(-0.7071067811865471,-0.7071067811865479),false))
+        for scale in (0x1p-550,1.,0x1p550)
+            p=F.PolygonScatterer([(0.,0.),(scale,scale),scale.*lastpoint])
+            @test F.incident_blocked(p,scale.*(1.5,y),d)==blocked
+            @test !F.incident_blocked(p,scale.*(1.5,1.5),(-1.,-1.))
+        end
+    end
+    for (P,T) in ((Float16,Float32),(Float32,Float64))
+        h=eps(P)/8
+        p=F.PolygonScatterer([(P(0),P(0)),(P(1),P(1)),(P(0),P(2))])
+        @test !F.incident_blocked(p,(-h,-2h),(one(T),one(T)+T(h)/2))
+        @test F.incident_blocked(p,(-h,-2h),(one(T),one(T)+2T(h)))
+    end
+end
+
+@testset "Exact incident queries retain strict sides" begin
+    a=Int64(1)<<53
+    p=F.PolygonScatterer([(0,a),(2,a),(2,a+4),(0,a+4)])
+    # Integers a+1 and a+3 round to the two horizontal facets.
+    for j in 0:4
+        x=(-1,a+j)
+        @test F.incident_blocked(p,x,(1,0))==(0<j<4)
+        @test F.polygon_go_rays(p,x,0.).direct==!(0<j<4)
+    end
+    q=F.PolygonScatterer([(0,0),(1,0),(1,1),(0,1)])
+    for j in -1:1
+        # At x=0 this line has height a/(a+j). Equality is tangent.
+        @test F.incident_blocked(q,(-1,0),(a+j,a))==(j>0)
+        @test F.incident_blocked(q,(-1.,0.),((a+j)//a,1.))==(j>0)
+        for b in (2a,3a+1)
+            @test F.incident_blocked(q,(-1,(b+j)//b),(1.,0.))==(j<0)
+        end
+    end
+end
+
+@testset "Rational polygon endpoints align with their pole offsets" begin
+    a=Int64(1)<<54
+    square=F.PolygonScatterer([(0,0),(1,0),(1,1),(0,1)])
+    mirror=F.PolygonScatterer([(-1,0),(0,0),(0,1),(-1,1)])
+    for j in -1:1
+        y=(a+j)//a
+        @test F.polygon_go_rays(square,(-1,y),0.).direct==(j>=0)
+        reflected=F.polygon_go_rays(mirror,(1,y),0.).reflections
+        @test any(r->r.facet==2,reflected)==(j<=0)
+        direct=F.polygon_transition_detunings(square,4,(-1,y),0.)[2]
+        image=F.polygon_transition_detunings(mirror,3,(1,y),0.)[4]
+        @test direct≈atan(j/a)/3 rtol=4eps()
+        @test image≈-atan(j/a)/3 rtol=4eps()
+        @test signbit(direct)==(j<0) && signbit(image)==(j>0)
+    end
+    # The first facet reflects along (3,-4). All three x coordinates
+    # round to the same number. The middle ray is exactly on the endpoint.
+    p=F.PolygonScatterer([(-3,0),(-2,2),(-4,2)])
+    n=F.vertex_wedge(p,1).n
+    for j in -1:1
+        x=((-18a+j)//(7a),-4//7)
+        reflected=F.polygon_go_rays(p,x,0.).reflections
+        @test any(r->r.facet==1,reflected)==(j>=0)
+        d=F.polygon_transition_detunings(p,1,x,0.)[3]
+        @test d≈atan(4j,25a+3j)/(2n) rtol=4eps()
+        @test signbit(d)==(j<0)
+    end
+end
+
+@testset "Exact queries use the same displacement at each precision" begin
+    for T in (Float16,Float32,Float64)
+        p=F.PolygonScatterer(Tuple{T,T}[(0,0),(1,0),(1,1),(0,1)])
+        n=F.vertex_wedge(p,4).n
+        for b in (Int64(1)<<30,Int64(1)<<54), j in (-1,1)
+            y=(b+j)//b
+            d=F.polygon_transition_detunings(p,4,(-1,y),zero(T))[2]
+            @test d≈atan(j/b)/(2n) rtol=4eps()
+            close=F.polygon_transition_detunings(p,3,(y,1),zero(T))
+            far=F.polygon_transition_detunings(p,3,(1+j/2,1.),zero(T))
+            @test close==far
+        end
+    end
+end
+
+@testset "Isolated higher images use their actual pole side" begin
+    # For the incident pair β = ±π/2 at v=1. For the two reflected
+    # images the sums are π/2 and π/4. In each chart, atan(v,2) is
+    # the only varying angle. Its derivative at v=1 is 2/5.
+    function rays(j,v,n)
+        a=(2.,v)
+        b=j<=2 ? (-1.,2.) : j==3 ? (1.,2.) : (3.,1.)
+        o,s=j==1 ? (b,a) : (a,b)
+        (atan(o[2],o[1]),atan(s[2],s[1]),n,(1.,0.),(cospi(n),sinpi(n)),o,s)
+    end
+    for j in 1:4
+        n=j<=2 ? 0.75 : 0.375
+        side=j==3 ? 1 : -1
+        coeff=map((prevfloat(1.),1.,nextfloat(1.))) do v
+            g=rays(j,v,n)
+            d=F.wedge_cartesian_detunings(g...)
+            endpoint(L)=F.wedge_coefficients(g[1:3]...,3.,L;detunings=d)
+            if v==1
+                @test isequal(d[j],0.)
+                @test_throws DomainError endpoint(Inf)
+            else
+                @test d[j]≈side*atan(2(v-1),4+v)/(2n) rtol=4eps()
+                @test isfinite(endpoint(Inf).Dh)
+            end
+            j<=2 ? endpoint(2.).De : endpoint(2.).Df
+        end
+        @test coeff[3]-coeff[1]≈-side*sqrt(2.) rtol=24eps()
+        @test coeff[2]≈coeff[2+side] rtol=24eps()
+        delta(v)=F.wedge_cartesian_detunings(rays(j,v,n)...)[j]
+        @test ForwardDiff.derivative(delta,1.)≈side/(5n) rtol=4eps()
+    end
+end
+
+@testset "KP orders beyond the phase resolution of ψ" begin
+    for (T,b) in ((Float16,7),(Float32,14),(Float64,29))
+        n=ldexp(one(T),-b)
+        p=n*T(pi)/2
+        o=(cos(p),sin(p))
+        d=F.wedge_cartesian_detunings(p,p,n,(one(T),zero(T)),(cospi(n),sinpi(n)),o,o)
+        @test isequal(d[1:2],(zero(T),zero(T)))
+        @test first(F.wedge_pair_terms(p,p,n,4.,1.;detunings=d))≈2n*sqrt(pi)*(1+im)
+        @test_throws DomainError F.wedge_pair_terms(p,p,n,4.,Inf;detunings=d)
+    end
+    for (T,b) in ((Float16,14),(Float32,26),(Float64,55))
+        # 1/(2n)=2^b/3 has residue ±1/3. Neither the order nor the
+        # squared distance to the transition need fit in type T.
+        n=ldexp(T(1.5),-b)
+        p=n*T(pi)/2
+        r=iseven(b) ? 1 : -1
+        @test UTDKernels.kp_Nj(zero(T),1,n)==div((1<<b)-r,3)
+        @test first(F.wedge_pair_terms(p,p,n,4.,Inf))≈r/sqrt(3.) rtol=4eps(T)
+        @test abs(F.wedge_coefficients(p,p,n,4.,1.).De)≈pi/(3sqrt(3.)) rtol=4eps(T)+8n
+    end
+    w=UTDKernels.Wedge(pi*ldexp(1.5,-55))
+    n=UTDKernels.wedge_n(w)
+    b=w.alpha/8
+    pair(x)=UTDKernels.two_term_kernel(x,w,4.,Inf)
+    # Independent 512-bit unreduced arguments check both the kernel
+    # and its β derivative, including the sign of the image product.
+    g,dg=setprecision(512) do
+        a(s)=(big(pi)+s*BigFloat(b))/(2BigFloat(n))
+        sum(cot(a(s)) for s in (-1,1)),sum(-s*csc(a(s))^2/(2BigFloat(n)) for s in (-1,1))
+    end
+    @test pair(b)≈g rtol=8eps()
+    @test UTDKernels.two_term_kernel_derivative(b,w,4.,Inf)≈dg rtol=8eps()
+end
+
+@testset "Angular periods, exchange symmetry and grazing scales" begin
+    # At a binary submultiple of π the two opposite images meet on
+    # both faces. On the adjacent samples they cancel instead.
+    for T in (Float16,Float32,Float64), b in (1,2,7,17)
+        n=ldexp(one(T),-b)
+        a=n*T(pi)
+        direct,reflected=F.wedge_pair_terms(a,a,n,4.,1.)
+        @test direct≈2n*sqrt(pi)*(1+im)
+        @test reflected==direct
+        # prevfloat(a)+a can round straight back to 2a.
+        other=prevfloat(2a)-a
+        @test other+a==prevfloat(2a)
+        @test iszero(last(F.wedge_pair_terms(other,a,n,4.,Inf)))
+    end
+    # The axis period is represented at the seam only. A subnormal
+    # α rounded up to 13 ulps must not shift a ray at 14 ulps.
+    nsub=ldexp(Float16(1),-22)
+    subray=14nextfloat(zero(nsub))
+    subterms=UTDKernels.kp_four_terms(subray,zero(nsub),nsub)
+    for j in 1:2
+        @test UTDKernels._kp_transition_detuning(j,subterms,nsub)≈(-1)^(j-1)*(1.75-pi) rtol=8eps()
+    end
+    @test UTDKernels.kp_Nj(nextfloat(pi/2),1,1.5)==1
+    w=UTDKernels.Wedge(0.18pi)
+    b=nextfloat(6w.alpha-pi)
+    # A rounded α/π shifts an isolated pole. The binary opening itself
+    # defines the grazing kernel, including the exchange of the rays.
+    ref=setprecision(384) do
+        n=BigFloat(w.alpha)/big(pi)
+        sum(-s*csc((big(pi)+s*BigFloat(b))/(2n))^2/(2n) for s in (-1,1))
+    end
+    @test UTDKernels.two_term_kernel_derivative(b,w,4.,Inf)≈ref rtol=8eps()
+    for L in (1.,Inf)
+        g(x)=UTDKernels.two_term_kernel(x,w,4.,L)
+        slope(x)=UTDKernels.two_term_kernel_derivative(x,w,4.,L)
+        @test g(-b)==g(b) && slope(-b)==-slope(b)
+        @test ForwardDiff.derivative(x->real(g(x)),b)≈real(slope(b)) rtol=64eps()
+    end
+    n=ldexp(Float16(3),-19)
+    w16=UTDKernels.Wedge(n*Float16(pi))
+    h=nextfloat(zero(n))
+    @test !UTDKernels.grazing_interval_report(w16,UTDKernels.RayAngles(n/2,h),
+        Float16(512),Float16(512);allow_interior=true,x_margin=1e-4).valid
+    for f in (UTDKernels.two_term_kernel,UTDKernels.two_term_kernel_derivative)
+        @test f(n/2,w16,Float16(512),Float16(512))≈f(n/2,w16,512.,512.) rtol=8eps()
+        @test iszero(f(4e-168,UTDKernels.Wedge(pi/4),1e168,1e168))
+    end
+end
 end

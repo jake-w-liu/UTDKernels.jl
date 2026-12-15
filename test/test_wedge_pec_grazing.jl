@@ -1132,3 +1132,117 @@ end
         @test _grazing_router_allocations(W, angles, 2pi, distance) == 0
     end
 end
+
+@testset "Far-field pole, derivative and interval use the same opening" begin
+    # The 60-degree wedge has two adjacent poles at its far face. At the
+    # isolated pair take α itself. On the mirrored branch preserve n.
+    for (a,opening) in ((pi/3,true),(pi/3+1e-7,false))
+        w=Wedge(a)
+        b=prevfloat(a)
+        value,slope=setprecision(BigFloat,384) do
+            n=opening ? BigFloat(a)/big(pi) : BigFloat(UTDKernels.wedge_n(w))
+            psi(s)=(big(pi)+s*BigFloat(b))/(2n)
+            sum(s->cot(psi(s)),(-1,1)), sum(s->-s*csc(psi(s))^2/(2n),(-1,1))
+        end
+        g(x)=real(two_term_kernel(x,w,4.,Inf))
+        @test g(b)≈value rtol=8eps()
+        @test two_term_kernel_derivative(b,w,4.,Inf)≈slope rtol=8eps()
+        @test ForwardDiff.derivative(g,b)≈slope rtol=8eps()
+    end
+
+    w=Wedge(0.18pi)
+    pole=6BigFloat(w.alpha)-big(pi)
+    b=Float64(pole)
+    @test b-eps(b)<pole<b+eps(b)
+    report=grazing_interval_report(w,RayAngles(b,eps(b)),4.,Inf;
+        allow_interior=true,allow_infinite_L=true,transition_margin=0.)
+    @test !report.valid && iszero(report.min_abs_sin_psi)
+
+    # Both endpoints round to the centre. Keep the half-width for the
+    # four cotangents, as a perturbation smaller than an ulp still matters.
+    p=nextfloat(6w.alpha-pi,6)
+    h=0.4eps(p)
+    soft,hard=setprecision(BigFloat,384) do
+        n=BigFloat(w.alpha)/big(pi)
+        pair(t)=sum(s->cot((big(pi)+s*t)/(2n)),(-1,1))
+        c=-cispi(-big"0.25")/(2n*sqrt(8big(pi)))
+        x,y=pair(BigFloat(p)-h),pair(BigFloat(p)+h)
+        c*(x-y),c*(x+y)
+    end
+    ds,dh=pec_wedge_DsDh_grazing(w,RayAngles(p,h),4.,Inf;
+        allow_interior=true,allow_infinite_L=true,transition_margin=0.)
+    @test ds≈soft rtol=8eps()
+    @test dh≈hard rtol=8eps()
+end
+
+@testset "Collapsed pole intervals, a single reduced endpoint and opening jets" begin
+    w=Wedge(0.18pi)
+    a=w.alpha
+    pole=6BigFloat(a)-big(pi)
+    b=Float64(pole)
+    h=0.4eps(b)
+    @test b-h==b==b+h
+    @test BigFloat(b)-h<pole<BigFloat(b)+h
+    rep=grazing_interval_report(w,RayAngles(b,h),4.,Inf;
+        allow_interior=true,allow_infinite_L=true,transition_margin=0.)
+    @test !rep.valid && iszero(rep.min_abs_sin_psi)
+
+    # The lower endpoint alone approaches the order-three pole.
+    h=.09
+    p=b+h+6eps(b)
+    soft,hard=setprecision(BigFloat,384) do
+        r=BigFloat(a)/big(pi)
+        pair(t)=sum(s->cot((big(pi)+s*t)/(2r)),(-1,1))
+        c=-cispi(-big"0.25")/(2r*sqrt(8big(pi)))
+        x,y=pair(BigFloat(p)-h),pair(BigFloat(p)+h)
+        c*(x-y),c*(x+y)
+    end
+    ds,dh=pec_wedge_DsDh_grazing(w,RayAngles(p,h),4.,Inf;
+        allow_interior=true,allow_infinite_L=true,transition_margin=0.)
+    @test ds≈soft rtol=8eps()
+    @test dh≈hard rtol=8eps()
+
+    # For q=π(π+σβ)/(2α), d(cot q)/dα=q csc²(q)/α.
+    u=nextfloat(6a-pi)
+    g(t)=real(two_term_kernel(u,Wedge(t),4.,Inf))
+    d,dd=setprecision(BigFloat,384) do
+        x=BigFloat(a)
+        q(s)=big(pi)*(big(pi)+s*BigFloat(u))/(2x)
+        sum(s->q(s)*csc(q(s))^2/x,(-1,1)),
+            sum(s->2q(s)*csc(q(s))^2*(q(s)*cot(q(s))-1)/x^2,(-1,1))
+    end
+    @test ForwardDiff.derivative(g,a)≈d rtol=16eps()
+    @test ForwardDiff.derivative(t->ForwardDiff.derivative(g,t),a)≈dd rtol=16eps()
+
+    # Keep opening dependence live while differentiating the exact
+    # exchange cancellation at a binary submultiple of π.
+    for n in (.5,.25,.125)
+        α=n*pi
+        β=.6α
+        for distance in (1.,Inf)
+            x=ForwardDiff.Dual(β,1.)
+            r=Wedge(ForwardDiff.Dual(α,0.))
+            @test iszero(two_term_kernel(x,r,4.,distance))
+            @test iszero(two_term_kernel_derivative(x,r,4.,distance))
+        end
+        slope=ForwardDiff.derivative(t->real(two_term_kernel(β,Wedge(t),4.,Inf)),α)
+        @test slope≈1/(n*sin(β/(2n)))^2 rtol=16eps()
+    end
+end
+
+@testset "Far-field seam keeps the active precision" begin
+    for bits in (128,256,512)
+        setprecision(BigFloat,bits) do
+            a=big(pi)/3
+            w=Wedge(a)
+            n=UTDKernels.wedge_n(w)
+            b=prevfloat(a)
+            g,d=setprecision(BigFloat,4bits+128) do
+                q(s)=(big(pi)+s*b)/(2n)
+                sum(s->cot(q(s)),(-1,1)), sum(s->-s*csc(q(s))^2/(2n),(-1,1))
+            end
+            @test two_term_kernel(b,w,4.,Inf)≈g rtol=8eps(BigFloat)
+            @test two_term_kernel_derivative(b,w,4.,Inf)≈d rtol=8eps(BigFloat)
+        end
+    end
+end
