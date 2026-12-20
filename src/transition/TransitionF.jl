@@ -84,7 +84,9 @@ end
     F_utd(x::Number) -> Complex
 
 Evaluate the UTD transition function at `x` (real or complex).
-Real values use the general erfcx representation. The ForwardDiff extension
+Nonnegative Float32 and Float64 values use scaled real-axis polynomials
+with ComplexF64 output. Other real inputs use the general erfcx representation.
+The ForwardDiff extension
 uses the shared stable analytic derivative from positive real `x=4` to avoid
 cancellation in the erfcx product rule. Supported complex arguments on the passive sheet use
 the small/direct/asymptotic backend. Outside it, large binary arguments use the
@@ -95,3 +97,38 @@ scaled complex type derived from `x`. This currently includes finite
 `BigFloat` inputs because complex-`BigFloat` erfcx is unavailable.
 """
 F_utd(x::Number) = _F_utd_erfcx(x)
+
+include("RealTransitionCoefficients.jl")
+
+# Restrict this real-axis specialization to ordinary machine floats. Dual
+# numbers and complex continuations keep the analytic methods. Promote before
+# taking the square root, preserving the existing ComplexF64 output contract.
+function F_utd(x::Union{Float32,Float64})
+    x >= 0 || return _F_utd_erfcx(x)
+    v = Float64(x)
+    root = sqrt(v)
+    if v <= 1
+        # F(t²)/t is regular even at t=0. Factoring out t preserves the
+        # small transition throughout the subnormal input range.
+        u = 2root - 1
+        return complex(root * evalpoly(u, _UTD_ROOT_RE),
+                       root * evalpoly(u, _UTD_ROOT_IM))
+    end
+
+    # On the reciprocal axis t=1/√x, interpolate (Re F - 1)/t⁴ and
+    # Im F/t² separately. The limits at t=0 are -3/4 and 1/2. Restoring
+    # the inverse powers after evaluation preserves the imaginary tail.
+    t = inv(root)
+    if v < 4
+        u = 4t - 3
+        r, i = evalpoly(u, _UTD_NEAR_RE), evalpoly(u, _UTD_NEAR_IM)
+    elseif v < 16
+        u = 8t - 3
+        r, i = evalpoly(u, _UTD_MID_RE), evalpoly(u, _UTD_MID_IM)
+    else
+        u = 8t - 1
+        r, i = evalpoly(u, _UTD_FAR_RE), evalpoly(u, _UTD_FAR_IM)
+    end
+    y = inv(v)
+    return complex(muladd(y*y, r, 1.0), y*i)
+end

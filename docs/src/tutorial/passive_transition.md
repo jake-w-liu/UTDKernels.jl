@@ -69,7 +69,8 @@ principal-root analytic-continuation evaluator. Nonpassive complex arguments
 continue to use that API. The passive-only restriction applies to the
 complex residual and derivative methods, not to `F_utd` itself.
 
-Positive real `F_utd` values use the erfcx representation. ForwardDiff uses
+Positive Float32 and Float64 `F_utd` values use scaled polynomials for the
+erfcx representation. ForwardDiff uses
 the analytic derivative API at large positive arguments to retain small
 derivatives through its inverse-power series. For wedge coefficients, positive real or passive
 complex `k` with finite positive real `L` uses `F_utd` away from a cotangent

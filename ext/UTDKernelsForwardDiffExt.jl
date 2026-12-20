@@ -26,7 +26,7 @@ function UTDKernels._shadow_round_work_value(x::Dual{T,V,N}, bits::Int) where {T
 end
 
 # Differentiate F itself with the shared real derivative owner; its ordinary
-# primal value keeps the erfcx evaluator. Unsafe original germs recover before
+# primal uses the scalar value evaluator. Unsafe original germs recover before
 # derivative coefficients can underflow or overflow in native arithmetic.
 function UTDKernels.F_utd(x::Dual{T,V,N}) where {T,V,N}
     primal = UTDKernels._primal_value(x)
@@ -35,16 +35,18 @@ function UTDKernels.F_utd(x::Dual{T,V,N}) where {T,V,N}
         UTDKernels._number_isfinite(x) || throw(DomainError(
             x, "transition coordinate and seeds must be finite",
         ))
-        # Below 4, complex sqrt sees the original scalar type before the
-        # phase promotes it. Check that native range, including Float32.
-        native_type = primal < UTDKernels._REAL_TRANSITION_GAUSSIAN_MINIMUM ?
-            UTDKernels._passive_base_type(x) : Float64
+        # Negative arguments keep the complex square root in the input
+        # precision. The positive real kernel promotes before the root.
+        native_type = primal < 0 ? UTDKernels._passive_base_type(x) : Float64
         native_power = primal < UTDKernels._REAL_TRANSITION_GAUSSIAN_MINIMUM ? 1 : 3
         risk, _ = UTDKernels._real_transition_work_parameters((x,), native_type; native_power)
         risk && return UTDKernels._real_transition_ad_value_wide(x, UTDKernels.F_utd(primal))
-        if primal >= UTDKernels._REAL_TRANSITION_GAUSSIAN_MINIMUM
+        if primal > 0
             f_value = UTDKernels.F_utd(value(x))
-            derivative = UTDKernels.F_utd_prime(value(x) + zero(Float64))
+            argument = value(x) + zero(Float64)
+            derivative = primal < UTDKernels._REAL_TRANSITION_GAUSSIAN_MINIMUM ?
+                UTDKernels._transition_prime_from_value(f_value, argument) :
+                UTDKernels.F_utd_prime(argument)
             seeds = partials(x)
             result = Complex(
                 Dual{T}(real(f_value), _shadow_output_partials(real(f_value), ntuple(j -> real(derivative)*seeds[j], Val(N)))),

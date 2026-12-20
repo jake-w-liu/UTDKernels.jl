@@ -130,11 +130,21 @@ Combining Steps 5 and 6:
 
 This identity is exact for all complex ``x`` on the principal branch.
 
-The implementation evaluates the erfcx form directly, including at ``x=0``.
-No small-argument surrogate is needed because
-``\sqrt{x}\,\operatorname{erfcx}(e^{+i\pi/4}\sqrt{x})`` has the exact zero
-limit without subtractive cancellation. The numeric type must provide erfcx for
-the scaled complex argument; otherwise `F_utd` raises `ArgumentError`.
+For nonnegative `Float32` and `Float64` arguments, `F_utd` evaluates scaled
+polynomials in double precision. On ``0 \leq x \leq 1``, the polynomial
+approximates ``F(t^2)/t`` for ``t=\sqrt x``. Multiplication by ``t`` restores
+the exact zero at the origin. For larger inputs set ``t=1/\sqrt x`` and
+interpolate the two bounded functions
+
+```math
+x^2(\operatorname{Re} F(x)-1),\qquad x\,\operatorname{Im}F(x).
+```
+
+Their limits are ``-3/4`` and ``1/2``. This keeps the imaginary tail
+when the real part rounds to one. The three reciprocal intervals meet at
+``x=4`` and ``x=16``. The generator in `tools/real_transition_coefficients.jl`
+uses Chebyshev nodes and the independent high-precision test evaluator.
+For other real types the general method requires complex `erfcx` support.
 
 ## Step-by-step derivation: erfc to erfcx
 
@@ -303,7 +313,8 @@ x = 5.0
 sqx = sqrt(Complex(x))
 z = exp(+im*π/4) * sqx
 F_erfc  = sqrt(π * Complex(x)) * exp(+im*(π/4 + x)) * erfc(z)
-F_erfcx = F_utd(x)
+F_erfcx = sqrt(π) * z * erfcx(z)
+println("F_utd:      $(F_utd(x))")
 println("erfc form:  $F_erfc")
 println("erfcx form: $F_erfcx")
 println("difference: $(abs(F_erfc - F_erfcx))")

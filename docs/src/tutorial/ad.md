@@ -27,8 +27,8 @@ ForwardDiff does not natively support ``\operatorname{erfcx}`` for
 custom derivative rule. At large positive-real or passive-complex transition
 arguments, AD uses the inverse-power representation of the transition
 derivative: applying the erfcx differential identity directly would subtract
-nearly equal leading terms and lose that small derivative. Ordinary real value calls retain the
-erfcx evaluator. Wedge terms use the same transition API, including the
+nearly equal leading terms and lose that small derivative. Positive real Float32 and Float64
+values use the same scaled polynomial in scalar and dual evaluations. Wedge terms use the same transition API, including the
 large-argument part of the local cotangent product.
 
 ## Derivation of the erfcx derivative

@@ -70,6 +70,11 @@ function F_utd_minus_one(x::Real; threshold::Real=60.0)
     return series
 end
 
+# At small positive arguments use F directly. The division must precede
+# the factor of one half since inv(2x) can overflow even for finite F'.
+@inline _transition_prime_from_value(value, argument) =
+    (value / argument) / 2 + im * (value - one(value))
+
 """
     F_utd_prime(x; asymptotic_threshold=64)
 
@@ -106,21 +111,19 @@ function F_utd_prime(x::Real; asymptotic_threshold::Real=64.0)
         risk && return _real_transition_derivative_wide(x, 1)
         argument = x + zero(Float64)
         value = F_utd(argument)
-        # Divide the finite F value first: inv(2x) can overflow even though
-        # F/(2x), and therefore F', remains representable.
-        result = (value / argument) / 2 + im * (value - one(value))
+        result = _transition_prime_from_value(value, argument)
         _number_isfinite(result) && return result
         return _real_transition_derivative_wide(x, 1)
     elseif x_primal < _LEGACY_F_PRIME_THRESHOLD
         argument = x + zero(Float64)
         value = F_utd(argument)
-        return (value / argument) / 2 + im * (value - one(value))
+        return _transition_prime_from_value(value, argument)
     end
     return _real_transition_asymptotic_derivatives(x)[1]
 end
 
 # One real derivative owner supplies the compensated wedge difference and
-# the public/AD derivatives. The primal retains the ordinary erfcx evaluator.
+# the public/AD derivatives. The primal uses the ordinary value evaluator.
 function _F_utd_derivatives3(x::Real)
     x_primal = _primal_value(x)
     (_number_isfinite(x) && x_primal > zero(x_primal)) ||
