@@ -73,6 +73,18 @@ Returns: integer N
 function kp_Nj(beta::Real, sign_pm::Int, n::Real)
     # Condition: 2nπN - β = sign_pm · π  =>  N = (β + sign_pm·π) / (2nπ)
     h,b=_primal_value(n),_primal_value(beta)
+    # For a half-plane the images are spaced by 4π. On |β| ≤ 4π
+    # only two midpoints are reachable for either sign. The nearest
+    # Float64 values of π and 3π lie immediately below each midpoint,
+    # so strict comparisons select the exact order for all three binary
+    # input formats, including represented ±π and their neighbors.
+    if h == 2 && b isa Union{Float16,Float32,Float64} && abs(b) <= 4Float64(π)
+        if sign_pm == 1
+            return Int(b > Float64(π)) - Int(b < -3Float64(π))
+        elseif sign_pm == -1
+            return Int(b > 3Float64(π)) - Int(b < -Float64(π))
+        end
+    end
     R=promote_type(typeof(float(h)),typeof(float(b)),Float64)
     q = (R(b) + sign_pm * R(π)) / (2R(h)*R(π))
     try
