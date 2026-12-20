@@ -83,9 +83,11 @@ function is_passive_transition_argument(x::Number; axis_rtol=nothing)
     real_primal = _primal_value(real(x))
     imag_primal = _primal_value(imag(x))
     isfinite(real_primal) && isfinite(imag_primal) || return false
-    if iszero(tolerance_primal)
-        return real_primal >= zero(real_primal) && imag_primal <= zero(imag_primal)
-    end
+    # The closed quadrant is in every admissible band. Only points
+    # outside it need normalization. Keep the tolerance positive so that
+    # an unsigned axis_rtol cannot wrap on negation.
+    inside = real_primal >= zero(real_primal) && imag_primal <= zero(imag_primal)
+    (inside || iszero(tolerance_primal)) && return inside
     scale = max(one(real_primal), hypot(real_primal, imag_primal))
     if isinf(scale)
         component_scale = max(abs(real_primal), abs(imag_primal))
@@ -98,13 +100,13 @@ function is_passive_transition_argument(x::Number; axis_rtol=nothing)
            (imag_primal > zero(imag_primal) && iszero(normalized_imag))
             return _passive_lost_sign_sector(real_primal, imag_primal, tolerance_primal)
         end
-        return normalized_real >= -tolerance_primal && normalized_imag <= tolerance_primal
+        return -normalized_real <= tolerance_primal && normalized_imag <= tolerance_primal
     end
     if (real_primal < zero(real_primal) && iszero(real_primal/scale)) ||
        (imag_primal > zero(imag_primal) && iszero(imag_primal/scale))
         return _passive_lost_sign_sector(real_primal, imag_primal, tolerance_primal)
     end
-    return real_primal / scale >= -tolerance_primal &&
+    return -(real_primal / scale) <= tolerance_primal &&
            imag_primal / scale <= tolerance_primal
 end
 

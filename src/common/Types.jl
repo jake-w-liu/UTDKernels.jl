@@ -67,11 +67,24 @@ struct Wedge{T<:Real}
     end
 end
 
-"""Wedge parameter n = α/π (standard KP parameter)."""
-wedge_n(w::Wedge) = w.alpha / π
+# A rounded opening can put the observation on a different image.
+# Keep at least the precision of the stored angle for both ratios,
+# including when a dual number carries that angle.
+@inline function _wedge_ratio(f, alpha)
+    a = _angular_primal(alpha)
+    if a isa BigFloat && precision(a) > precision(BigFloat)
+        return setprecision(BigFloat, precision(a)) do
+            f(alpha)
+        end
+    end
+    return f(alpha)
+end
 
-"""Wedge parameter ν = π/α."""
-wedge_nu(w::Wedge) = π / w.alpha
+"""Wedge parameter n = α/π, retaining the stored precision of a BigFloat angle."""
+wedge_n(w::Wedge) = _wedge_ratio(a -> a / π, w.alpha)
+
+"""Wedge parameter ν = π/α, retaining the stored precision of a BigFloat angle."""
+wedge_nu(w::Wedge) = _wedge_ratio(a -> π / a, w.alpha)
 
 """
     RayAngles(phi, phip)

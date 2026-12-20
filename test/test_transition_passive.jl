@@ -248,3 +248,14 @@ passive_relerr(got, reference; floor=1e-300) =
         @test @allocated(_existing_real_transition_probe()) == 0
     end
 end
+
+@testset "Scale-aware axis tolerance for unsigned values" begin
+    for x in (1., -0.2, 3 + 4im, complex(-floatmax(), -floatmax()))
+        @test is_passive_transition_argument(x; axis_rtol=UInt(1))
+    end
+    @test is_passive_transition_argument(-0.5; axis_rtol=UInt(1)//UInt(2))
+    @test !is_passive_transition_argument(-0.6; axis_rtol=UInt(1)//UInt(2))
+    @test !is_passive_transition_argument(-eps(); axis_rtol=UInt(0))
+    @test !is_passive_transition_argument(complex(Inf, -1); axis_rtol=UInt(1))
+    @test_throws ArgumentError is_passive_transition_argument(1.; axis_rtol=Inf)
+end

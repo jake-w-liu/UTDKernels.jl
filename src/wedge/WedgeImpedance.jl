@@ -93,8 +93,8 @@ function impedance_wedge_DsDh(
     _validate_effective_L(L)
 
     alpha = iw.alpha
-    n = alpha / π
     w = _to_wedge(iw)
+    n = wedge_n(w)
 
     phi, phip = _effective_angles_for_holm(w, ang)
     terms = kp_four_terms(phi, phip, n)
@@ -184,8 +184,8 @@ function impedance_wedge_DsDh(
     _validate_effective_L(Lrn)
 
     alpha = iw.alpha
-    n = alpha / π
     w = _to_wedge(iw)
+    n = wedge_n(w)
 
     phi, phip = _effective_angles_for_holm(w, ang)
     terms = kp_four_terms(phi, phip, n)

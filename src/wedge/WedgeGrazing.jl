@@ -176,7 +176,7 @@ end
             return (Float64(pi)*live)/(2alpha)
         end
     end
-    return _kp_high_numerator(beta,s,N,n+0.0,nothing,true)
+    return _kp_high_numerator(beta,s,N,n,nothing,true)
 end
 
 @inline function _grazing_sine(beta,s,n,alpha=n*pi)
@@ -193,7 +193,7 @@ end
 # Mirrored and unresolved high orders retain the represented n.
 @inline function _grazing_opening_pair(beta,n,alpha)
     b,a,h=_primal_value.((beta,alpha,n))
-    b isa Float64 && a isa Float64 && significand(h)!=1 || return false
+    b isa Float64 && a isa Float64 && !_kp_binary_power(h) || return false
     # On the phase scale, reducing a rounded opening shifts a pole by
     # O(eps/α). Widen when that can lose half the significant bits.
     # Distances to the nearest integers give min |π ± β − 2αN|/2α.
@@ -216,7 +216,7 @@ end
     !_primal_iszero(h) && _grazing_opening_pair(phi+h,n,alpha) && return :opening
     p=_primal_value(phi/n)
     return abs(p)>1 && abs(sin(p))<=sqrt(eps(Float64)) &&
-           significand(_primal_value(n))!=1 ? :index : :ordinary
+           !_kp_binary_power(_primal_value(n)) ? :index : :ordinary
 end
 
 @noinline function _grazing_far_identity(phi,h,n,alpha,chart,part)
@@ -265,7 +265,7 @@ end
 # derivative overflows. Retain the live n-dependence for opening jets.
 @inline function _grazing_zero_pair(beta,n)
     _number_contains_ad(n) && return false
-    n<=0.5 && significand(n)==1 || return false
+    n<=0.5 && _kp_binary_power(n) || return false
     _primal_iszero(beta) && throw(GrazingDomainError(
         "the branch-local kernel is at a separate UTD transition; use pec_wedge_DsDh"))
     return true
@@ -306,7 +306,7 @@ function two_term_kernel(beta::Real, wedge::Wedge, k::Number, L::Number)
     beta,_ = _grazing_beta(beta,wedge.alpha)
     n = wedge_n(wedge)
     _grazing_zero_pair(beta,n) && return complex(zero(beta)+zero(n)+zero(k)+zero(L)+0.0)
-    isinf(L) && _primal_value(n)<=0.5 && return _grazing_far_pair(beta,n,wedge.alpha,false)
+    isinf(L) && _kp_reciprocal_chart(_primal_value(n)) && return _grazing_far_pair(beta,n,wedge.alpha,false)
     function one_term(sigma::Int)
         N = kp_Nj(beta, sigma, n)
         high = _kp_reduce_image(N,n)
@@ -498,7 +498,7 @@ function two_term_kernel_derivative(beta::Real, wedge::Wedge, k::Number, L::Numb
     beta,orientation = _grazing_beta(beta,wedge.alpha)
     n = wedge_n(wedge)
     _grazing_zero_pair(beta,n) && return complex(zero(beta)+zero(n)+zero(k)+zero(L)+0.0)
-    isinf(L) && _primal_value(n)<=0.5 && return orientation*_grazing_far_pair(beta,n,wedge.alpha,true)
+    isinf(L) && _kp_reciprocal_chart(_primal_value(n)) && return orientation*_grazing_far_pair(beta,n,wedge.alpha,true)
     beta_primal = _primal_value(beta)
     alpha_primal = _primal_value(wedge.alpha)
     # Other float types keep the branch-local arithmetic, because the two-word sums are
@@ -777,7 +777,7 @@ function _interval_report_local(
         )
     end
 
-    kL = _grazing_scale(k,L,_primal_value(n)<=0.5)
+    kL = _grazing_scale(k,L,_kp_reciprocal_chart(_primal_value(n)))
     min_sin = Inf
     min_x = Inf
     min_branch = Inf
@@ -975,12 +975,12 @@ function _stable_sin_pi_over_n(n)
         bits=max(256,2precision(h)+128)
         answer = _shadow_stable_wide_value(typeof(n),bits,"grazing period") do
             nw=_faddeeva_widen_bigfloat(n)
-            order=round(BigInt,inv(_primal_value(nw)))
+            order=round(BigInt,inv(_primal_value(nw)),RoundNearest)
             (iseven(order) ? 1 : -1)*sinpi((1-order*nw)/nw)
         end
         return answer::typeof(n)
     end
-    m = round(Int, _primal_value(1 / n))
+    m = round(Int, _primal_value(1 / n), RoundNearest)
     # fma keeps the residual 1 - m*n correctly rounded: a pre-rounded m*n would
     # inject an absolute error of order ulp(1) into a residual as small as
     # ~1e-9 near n = 1/m, destroying the reduction's relative accuracy.
@@ -1007,7 +1007,7 @@ same pole exclusion.
 function _farfield_pec_DsDh(wedge::Wedge, phi, h, k)
     n = wedge_n(wedge)
     C = pec_wedge_prefactor(k, n)
-    if _primal_value(n)<=0.5
+    if _kp_reciprocal_chart(_primal_value(n))
         nf,pf,hf,_=promote(n,phi,h,0.0)
         chart=_grazing_far_chart(pf,hf,nf,wedge.alpha)
         if chart!==:ordinary

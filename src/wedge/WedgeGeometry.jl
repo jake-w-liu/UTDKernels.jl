@@ -6,19 +6,43 @@ transition arguments a_j.
 # With 0 ≤ φ,φ′ ≤ nπ, orders beyond ±2 are possible only if
 # 2n < 1. Their phase can lose all fractional bits before sin or cot.
 @inline _kp_high_order(N::Int) = N > 2 || N < -2
-# At 2n ≤ 1 a nonzero image can reach β = 0. In that chart
-# cancellation is between 1 and 2σnN, before β is introduced.
-@inline _kp_reduce_image(N,n) = _kp_high_order(N) || _primal_value(n)<=0.5
+# At 2n ≤ 1 a nonzero image can reach β = 0. Immediately above
+# 1/2, the first image can still lose half its digits or more in
+# π - 2nπ. Use the same reduction on both sides of the cancellation.
+@inline _kp_reciprocal_chart(h) = h <= 0.5 + sqrt(eps(Float64))
+@inline _kp_reciprocal_chart(h::T) where {T<:Union{Float16,Float32}} =
+    h <= T(0.5) + sqrt(eps(T))
+# Do not form 2*n in a bounded rational type, even for low orders.
+@inline _kp_reduce_image(N,n) = _kp_high_order(N) ||
+    _primal_value(n) isa Rational || _kp_reciprocal_chart(_primal_value(n))
+
+# significand(::BigFloat) uses the current precision, which may be
+# lower than the precision stored in the opening. Compare the stored
+# number directly to the exact power in its binade.
+@inline _kp_binary_power(h) = significand(float(h)) == 1
+@inline _kp_binary_power(h::BigFloat) = isfinite(h) && h > 0 && h == ldexp(one(h), exponent(h))
+@inline _kp_binary_power(h::Rational) = h > 0 && ispow2(numerator(h)) && ispow2(denominator(h))
+
+# Subtract the integer before converting a rational opening. In
+# particular, (2m±1)n-s can vanish exactly for a nonbinary n. Rounding n
+# first introduces a false endpoint larger than an arbitrarily small β.
+@inline _kp_order_offset(k, h, s) = k*h-s
+@inline _kp_order_offset(k, h::Rational, s) = BigFloat(big(k)*h-s)
+@inline _kp_input_bits(x) = precision(float(x))
+@inline _kp_input_bits(x::Rational) = max(precision(float(x)),
+    ndigits(numerator(x); base=2), ndigits(denominator(x); base=2))
 
 # Rounding a quotient near a half integer is unreliable once the image
 # order is large. Compare β with the branch endpoints before division.
 # This also distinguishes β of either sign at an exact half-period.
 @noinline function _kp_wide_index(b, s, n)
-    bits=max(256, 2max(precision(float(b)),precision(float(n)))+128)
+    bits=max(256, 2max(_kp_input_bits(b),_kp_input_bits(n))+128)
     return setprecision(BigFloat,bits) do
         x,h=BigFloat(b),BigFloat(n)
-        m=round(BigInt,(x/big(pi)+s)/(2h))
-        lo,hi=((2m-1)*h-s)*pi,((2m+1)*h-s)*pi
+        m=round(BigInt,(x/big(pi)+s)/(2h),RoundNearest)
+        hn=n isa Rational ? n : h
+        lo=_kp_order_offset(2m-1,hn,s)*pi
+        hi=_kp_order_offset(2m+1,hn,s)*pi
         Int(x<lo || (x==lo && isodd(m)) ? m-1 :
             x>hi || (x==hi && isodd(m)) ? m+1 : m)
     end
@@ -33,14 +57,17 @@ end
     # have N=1+σM. Both offsets vanish on the represented period.
     # Use α/n only at that seam. Rounding the period anywhere else
     # moves ordinary rays, especially when α is subnormal.
-    h0=_primal_value(n)
-    endpoint = if pi_value===nothing && 0<h0<=0.5 && significand(float(h0))==1
-        opening=h0*_typed_pi(beta+n)
-        abs(_primal_value(beta))==2opening ? opening/h0 : nothing
+    h0,b0=_primal_value(n),_primal_value(beta)
+    endpoint = if pi_value===nothing && 0<h0<=0.5 && _kp_binary_power(h0)
+        # Only the promoted angular type is needed. Even adding two
+        # small rational angles can overflow their common denominator.
+        angle,_=promote(float(h0),float(b0))
+        opening=h0*_typed_pi(angle)
+        abs(b0)==2opening ? opening/h0 : nothing
     else
         pi_value
     end
-    if C === Float64 && -(1<<53)<=N<=1<<53
+    if C === Float64 && !(h0 isa Rational || b0 isa Rational) && -(1<<53)<=N<=1<<53
         shift=fma(-2s*Float64(n),Float64(N),1.0)
         a=endpoint===nothing ? Float64(pi) : Float64(endpoint)
         value=fma(shift,a,s*Float64(beta))
@@ -49,11 +76,19 @@ end
             return C(divide ? value/(2Float64(n)) : value)
         end
     end
-    bits=max(256,2precision(float(_primal_value(n)))+128,2precision(float(_primal_value(beta)))+128)
+    # A rational can resolve a smaller distance from the image than
+    # float(rational) records. Include its numerator and denominator.
+    bits=max(256,2max(_kp_input_bits(h0),_kp_input_bits(b0))+128)
     answer = _shadow_stable_wide_value(C,bits,"KP image numerator") do
         b,h=_faddeeva_widen_bigfloat(beta),_faddeeva_widen_bigfloat(n)
         wide_pi=endpoint===nothing ? big(pi) : BigFloat(endpoint)
-        wide_value=s*b+wide_pi*(1-2s*h*N)
+        wide_shift = if h0 isa Rational
+            # Preserve dual perturbations while computing 1-2sNn exactly.
+            -_kp_order_offset(2big(s)*N,h0,1) - 2s*(h-_primal_value(h))*N
+        else
+            1-2s*h*N
+        end
+        wide_value=s*b+wide_pi*wide_shift
         divide ? wide_value/(2h) : wide_value
     end
     return answer::C
@@ -63,6 +98,8 @@ end
     kp_Nj(beta, sign_pm, n)
 
 Compute the KP integer N that most nearly satisfies 2nπN - β = ±π.
+Image selection rounds to the nearest integer, with ties to even,
+independently of the rounding mode used for BigFloat arithmetic.
 
   - `beta`: angular difference (φ-φ' or φ+φ')
   - `sign_pm`: +1 for the "+" term, -1 for the "-" term
@@ -91,15 +128,19 @@ function kp_Nj(beta::Real, sign_pm::Int, n::Real)
         if isfinite(h) && h>0 && isfinite(b)
             # For a zero azimuth and a binary power opening, 1/(2n)
             # is exact. This includes the common flat-wedge tie.
-            if iszero(b) && significand(float(h))==1
-                return round(Int,sign_pm/(2R(h)))
+            if iszero(b) && h isa Rational
+                # Preserve an exact half-integer for any rational opening.
+                return Int(div(big(sign_pm)*denominator(h), 2big(numerator(h)), RoundNearest))
+            end
+            if iszero(b) && _kp_binary_power(h)
+                return round(Int,sign_pm/(2R(h)),RoundNearest)
             end
             err=8eps(R)*max(abs(q),inv(R(h)))
-            if !isfinite(q) || 0.5-abs(q-round(q))<=err
+            if !isfinite(q) || 0.5-abs(q-round(q,RoundNearest))<=err
                 return _kp_wide_index(b,sign_pm,h)
             end
         end
-        return round(Int, q)
+        return round(Int, q, RoundNearest)
     catch err
         if err isa InexactError || err isa OverflowError
             throw(DomainError(
@@ -136,7 +177,10 @@ end
 Cotangent argument ψ = (π ± β) / (2n) for the KP four-term structure.
 """
 function cotangent_arg(beta::Real, sign_pm::Int, n::Real)
-    (π + sign_pm * beta) / (2 * n)
+    angle = π + sign_pm * beta
+    # Scale in the promoted angular type, before doubling the opening.
+    n isa Rational && return angle / (2 * (one(angle) * n))
+    angle / (2 * n)
 end
 
 """
