@@ -71,7 +71,10 @@ end
 
 function _passive_oracle_erfcx(z::Complex{BigFloat})
     real(z) < 0 && return 2exp(z * z) - _passive_oracle_erfcx(-z)
-    abs(z) < BigFloat(5) / 2 &&
+    # At thousands of bits the fraction converges slowly near the
+    # crossover. For |z| ≤ 3 the series loses fewer than the 32 guard
+    # bits, even allowing for exp(2|z|²) cancellation.
+    (abs(z) < BigFloat(5) / 2 || (precision(BigFloat) > 1024 && abs(z) <= 3)) &&
         return exp(z * z) * (1 - _passive_oracle_erf_series(z))
     return _passive_oracle_erfcx_fraction(z)
 end

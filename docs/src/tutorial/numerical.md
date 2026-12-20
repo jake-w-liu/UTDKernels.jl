@@ -269,11 +269,36 @@ D_s = -C h\int_{-1}^{1}G'(\phi+h\xi)\,d\xi.
 field is a domain certificate; it does not claim that a fixed quadrature order
 is accurate. For finite `L`, the production evaluator refines the
 Gauss–Legendre order and returns only after the highest-order estimate agrees
-with two lower-order checks at the requested tolerance. The recommended
-`wedge_DsDh` entry point attempts the continuation below its default
-`grazing_switch=1e-2` rad and falls back to the four-term expression when the
-certificate is not valid or the quadrature does not converge. For `L=Inf`, it
-uses an exact cancellation-free closed form instead of quadrature.
+with two lower-order checks at the requested tolerance.
+
+When both rays graze the same face, a second cancellation occurs. The paired
+kernel is even, so its slope vanishes at zero. The soft coefficient then
+scales with the product of the two offsets. For example, at two offsets of
+`5e-8` rad, this product is just `2.5e-15`. The integration interval can also
+reach zero, outside the certificate above.
+
+For an exterior wedge with all four KP image indices zero, the two cotangents
+at ``\beta`` share a transition argument. Their sum is
+``\sin(\pi/n)/P(\beta)``, where
+``P(\beta)=\sin^2(\pi/2n)-\sin^2(\beta/2n)``. With
+``\beta_\pm=\phi\pm h`` and ``a(\beta)=1+\cos\beta``, the two small
+differences have the exact forms
+
+```math
+P(\beta_+)-P(\beta_-)=-\sin(\phi/n)\sin(h/n),\qquad
+a(\beta_-)-a(\beta_+)=2\sin\phi\sin h.
+```
+
+Below `grazing_switch` (default `1e-2` rad), `wedge_DsDh` uses these products
+and a divided difference of the transition function near the common face.
+For a fixed half-plane the same formula applies on opposite faces after
+reversing the hard coefficient's sign. If a KP index changes in the grazing
+pair, the router evaluates the two images separately at higher precision.
+The same treatment protects products that would underflow before the
+distance factor restores their scale. Elsewhere the router tries the
+certified continuation and falls back to the four-term expression if the
+certificate or the quadrature check fails. For `L=Inf` it uses a closed form
+in place of quadrature.
 
 ```@example numerical
 w = Wedge(1.5π)

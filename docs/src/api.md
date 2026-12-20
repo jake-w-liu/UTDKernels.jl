@@ -199,10 +199,10 @@ spreading_factor
 ```
 
 `wedge_DsDh` is the recommended entry point. It returns the four-term result away
-from grazing and uses reciprocity to switch to the certified continuation
-when either the incident or observation direction approaches a
-face, covering interior and exterior wedges, both faces, and the
-infinite-distance limit `L = Inf` (evaluated by an exact closed form). Plane-wave
+from grazing. Near a face it uses either an algebraic difference in the
+zero-image sector or the certified continuation. Reciprocity allows either
+ray to approach the face. The router covers both faces of interior and exterior
+wedges and uses a closed form for `L = Inf`. Plane-wave
 incidence alone has `sp = Inf` and gives `L = s`, generally finite. The router also
 dispatches the three-distance PEC form and impedance wedges to their evaluators.
 For the standard PEC signs, a three-distance call whose three distances are

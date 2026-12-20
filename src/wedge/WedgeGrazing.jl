@@ -1338,6 +1338,142 @@ function pec_wedge_Ds_linear(wedge::Wedge, ang::RayAngles, k::Number, L::Number;
     return -2 * C * loc.h * two_term_kernel_derivative(loc.phi, wedge, k, L)
 end
 
+# In the zero-image sector the two cotangents at β share a transition
+# argument. Their sum is sin(π/n)/P(β), with
+# P(β) = sin²(π/2n) - sin²(β/2n). Write β± = φ ± h.
+# Both P₊ - P₋ and a₋ - a₊ contain the product of the face offsets.
+# Retain it explicitly, even if the two β or the two cosines round alike.
+function _pec_face_pair(n, phi, h, k, L)
+    u, v = (phi-h)/2, (phi+h)/2
+    cu, cv = cos(u), cos(v)
+    p = sinpi(inv(2n))^2
+    pm, pp = p - sin(u/n)^2, p - sin(v/n)^2
+    dp = -sin(phi/n) * sin(h/n)
+    sine = _stable_sin_pi_over_n(n)
+    factor = pec_wedge_prefactor(one(k), n) * sine
+    if isinf(_primal_value(L))
+        s = factor / sqrt(k)
+        return -(s * sin(phi/n)) * sin(h/n) / (pm*pp), s * (inv(pm) + inv(pp))
+    end
+    ap = 2cv^2
+    if _primal_value(k*L*ap) < 4
+        # For small kL factor out cos(β/2) analytically. Even the two
+        # divided differences cancel as n → 2. The geometry numerator
+        # cu*pp - cv*pm vanishes identically there, so difference each
+        # trigonometric factor against its n=2 value before combining.
+        t = (2-n)/(2n)
+        dt(x) = 2cos(x*(1+t)/2) * sin(x*t/2)
+        residual(x) = sin(π*t)/2 - sin(x*(1+t))*sin(x*t)
+        dpm, dpp = residual(u), residual(v)
+        dc = 2sin(phi/2)*sin(h/2)
+        num = dc*dpp - cv*(dt(phi)*sin(h/n) + sin(phi/2)*dt(h))
+        r = (1+im)*_scaled_sqrt_product(k, L, one(k))
+        ep = _face_edge_erfcx(r*cv)
+        de = _face_edge_erfcx_difference(r*cv, r*dc, ep)
+        s = -sine * sqrt(L) / (2n)
+        # cu/pm and cv/pp become exactly two at n=2. Differentiating
+        # the unreduced ratios can mask a small transition derivative.
+        rm, rp = 2/(1 + 2dpm/cu), 2/(1 + 2dpp/cv)
+        ds = s * ((num/(pm*pp))*ep + rm*de)
+        dh = s * (rm*(ep+de) + rp*ep)
+        return ds, dh
+    end
+    am = 2cu^2
+    da = 2sin(phi)*sin(h)
+    bp = _face_edge_B(ap, k, L, Float64(π))
+    db = _face_edge_B_difference(ap, am, da, k, L, bp, Float64(π))
+    ds = (factor/pm) * (db + (dp/pp)*bp)
+    dh = factor * ((bp+db)/pm + bp/pp)
+    return ds, dh
+end
+
+# Near a flat screen the image can change within the pair. Evaluate
+# the two image orders separately there. The same workspace protects
+# the face product when it underflows before the spreading scale acts.
+@noinline function _pec_face_wide(n, x, y, k, L)
+    lost(t) = iszero(t) ? 0 : max(0, -exponent(t))
+    root = isinf(_primal_value(L)) ? 1.0 :
+           _scaled_sqrt_product(_primal_value(k), _primal_value(L), 1.0)
+    bits = 224 + lost(_primal_value(x)) + lost(_primal_value(y)) + lost(root)
+    C = typeof(complex(x))
+    return ntuple(2) do index
+        _shadow_stable_wide_value(C, bits, "grazing image pair") do
+            m, phi, h, w = _faddeeva_widen_bigfloat.((n,x,y,k))
+            l = isinf(_primal_value(L)) ? nothing : _faddeeva_widen_bigfloat(L)
+            p = BigFloat(π)
+            function term(b, sign)
+                angle = (p+sign*b)/(2m)
+                l === nothing && return cot(angle)/sqrt(w)
+                j = kp_Nj(b, sign, m)
+                a = 2cos(m*p*j - b/2)^2
+                return cot(angle)*_face_edge_B(a, w, l, p)
+            end
+            g(b) = term(b, 1) + term(b, -1)
+            left, right = g(phi-h), g(phi+h)
+            c = -cis(-p/4)/(2m*sqrt(2p))
+            c * (index == 1 ? left-right : left+right)
+        end
+    end
+end
+
+# A grazing interval may touch or cross β=0, where the derivative
+# integral is not certified. Use the exact common-transition identity
+# instead when the four terms share the zero-image branch.
+function _pec_face_corner(wedge, ang, loc, k, L)
+    a = _primal_value(wedge.alpha)
+    f, g = _primal_value(loc.phi), _primal_value(loc.h)
+    a isa Union{Float32,Float64} && f isa Union{Float32,Float64} &&
+        g isa Union{Float32,Float64} && float(_primal_value(k)) isa Union{Float32,Float64} &&
+        float(_primal_value(L)) isa Union{Float32,Float64} || return nothing
+    # On φ+h ≤ π/2 and h ≤ 1/32 the erfcx step is below 1/8
+    # throughout the small-argument series.
+    0 <= g <= 1/32 && 0 <= f <= a && a > oftype(a,π) || return nothing
+    _kp_face_period_differs(wedge, g) && return nothing
+    # The two faces of a fixed half-plane coincide. Reflecting just
+    # one ray interchanges the two pairs and reverses their signs.
+    flip = f > a/2 && a == 2oftype(a,π) && _scalar_exact_zero(wedge.alpha-a)
+    # Use the original o-face offset. Subtracting the already mirrored
+    # angle from α again would erase offsets smaller than an ulp of α.
+    phi = if !flip
+        loc.phi
+    elseif loc.face === :n
+        _phi_in_wedge(wedge, ang)
+    else
+        wedge.alpha - loc.phi
+    end
+    extent = _primal_value(phi) + g
+    extent <= π/2 || return nothing
+    n, x, y, w, l, _ = promote(wedge_n(wedge), phi, loc.h, k, L, 0.0)
+    # Compare against the KP period of the actual index. The rounded
+    # opening minus π can differ appreciably from (n-1)π near n=1.
+    limit = (_primal_value(n)-1)*π
+    shifted = isfinite(_primal_value(l)) &&
+              nextfloat(_primal_value(x)+_primal_value(y)) >= limit
+    # Away from double grazing, use the certified continuation unless
+    # this interval reaches the nearest KP image boundary.
+    safe = limit + 2π*_primal_value(n)*64eps(Float64)
+    shifted && _primal_value(x) > 1/32 &&
+        _primal_value(x) - _primal_value(y) > safe && return nothing
+    # The first correction can contain an extra factor sqrt(kL)
+    # or a distance of one ulp from a flat or half-plane opening.
+    # At a face retain the nonzero offset for the first derivative.
+    offset(z) = iszero(_primal_value(z)) ? 1.0 : _primal_value(z)
+    product = offset(x)*offset(y)
+    root = sqrt(_primal_value(w))*sqrt(_primal_value(l))
+    tiny = product * min(1.0,root) < 64floatmin(Float64)/eps(Float64)
+    # The leading k derivative is proportional to cos²(β/2)/P(β),
+    # constant in the flat limit. Widen when this costs over six bits.
+    flat = _number_contains_ad(k) && !_scalar_exact_zero(k-_primal_value(k)) &&
+           _primal_value(n)-1 + root < 1/64
+    ds, dh = if shifted || flat || tiny
+        _pec_face_wide(n, x, y, w, l)
+    else
+        _pec_face_pair(n, x, y, w, l)
+    end
+    return _checked_coefficients(ds, flip ? -dh : dh)
+end
+
+
 """
     wedge_DsDh(wedge, ang, k, L; grazing_switch=1e-2, kwargs...) -> (Ds, Dh)
 
@@ -1350,9 +1486,11 @@ Routing:
 - PEC `Wedge`, common real `L` (finite or `+Inf`): near incident- or
   observation-face grazing the soft
   coefficient of the four-term Kouyoumjian–Pathak form loses significance to
-  cancellation, so the certified continuation
-  ([`pec_wedge_DsDh_grazing`](@ref)) is used; away from grazing, or whenever the
-  interval certificate cannot be met, the four-term [`pec_wedge_DsDh`](@ref) is used.
+  cancellation. In the zero-image sector near a common face of an exterior
+  wedge, the router factors the two differences algebraically. Elsewhere it
+  tries the certified continuation ([`pec_wedge_DsDh_grazing`](@ref)). The
+  four-term [`pec_wedge_DsDh`](@ref) remains the fallback and the value
+  away from grazing.
   Interior and exterior wedges, both faces, and the infinite-distance limit `L = Inf`
   are handled.
 - PEC `Wedge` with complex `k`/`L`: the complex-capable four-term
@@ -1411,6 +1549,10 @@ function wedge_DsDh(
         for candidate_ang in (ang, reciprocal_ang)
             loc = grazing_local_angles(wedge, candidate_ang; face)
             _primal_value(loc.h) < grazing_switch_primal || continue
+            if convention.sgn == +1 && isfinite(_primal_value(k)) && _primal_value(k) > 0
+                result = _pec_face_corner(wedge, candidate_ang, loc, k, L)
+                result === nothing || return result
+            end
             # Finite L uses the requested certificate margin. The exact
             # infinite-distance form is valid up to an actual cotangent pole, so
             # it uses zero margin; a merely nearby pole must not force the

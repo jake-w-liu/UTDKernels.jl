@@ -1273,3 +1273,109 @@ end
         end
     end
 end
+
+@testset "Two grazing rays retain the product of both offsets" begin
+    # The oracle sums all four terms independently, including their KP
+    # image indices. Use the represented angles, even at the rounded face.
+    for T in (Float32, Float64), n in (1.5, 2.0)
+        w = Wedge(T(n*π))
+        a = w.alpha
+        t = a - prevfloat(a)
+        for (x, y) in ((T(5e-8), T(5e-8)), (eps(T)/16, t), (3t, 4t)),
+                scale in (T(1e-18), T(2), T(1e4))
+            for (phi, h, q, r, orient) in (
+                (x, y, x, y, 1), (a-x, a-y, a-(a-x), a-(a-y), 1),
+                (x, a-y, x, a-(a-y), -1),
+            )
+                orient == -1 && n != 2 && continue
+                ref = passive_wedge_oracle(big(π)*wedge_n(w), q, r, scale, T(1.5))
+                for ang in (RayAngles(phi,h), RayAngles(h,phi))
+                    ds, dh = wedge_DsDh(w, ang, scale, T(1.5))
+                    if iszero(q) || iszero(r)
+                        # The two paired kernels coincide identically.
+                        @test iszero(ds)
+                    else
+                        @test ds ≈ ref[1] rtol=128eps(T) atol=0
+                    end
+                    @test dh ≈ orient*ref[2] rtol=128eps(T) atol=0
+                end
+            end
+        end
+    end
+    # The leading hard term is constant at n=2. Its angular derivative
+    # first occurs at the next order in sqrt(kL).
+    for k in (1e-38, 2.0, 1e4)
+        x, y = 5e-8, 3e-8
+        f(t) = RayAngles(x+t, y+0.3t)
+        expected = setprecision(BigFloat, 448) do
+            d = big"1e-32"
+            g(t) = passive_wedge_oracle(2big(π), f(t).phi, f(t).phip, k, 1; digits=110)
+            (g(d) .- g(-d)) ./ (2d)
+        end
+        for i in 1:2
+            a = ForwardDiff.derivative(t -> wedge_DsDh(Wedge(2π), f(t), k, 1.0)[i], 0.0)
+            @test a ≈ expected[i] rtol=512eps() atol=0
+        end
+    end
+end
+
+@testset "Soft frequency derivative at a nearly flat wedge" begin
+    w = Wedge((1+1e-11)*π)
+    x, h, k = 1e-11/8, 1e-11/9, 1e-18
+    ref = setprecision(BigFloat, 512) do
+        d = big"1e-25"
+        g(t) = passive_wedge_oracle(big(π)*wedge_n(w), x, h, k*(1+t), 1; digits=125)[1]
+        (g(d)-g(-d))/(2d)
+    end
+    dv = ForwardDiff.derivative(t -> wedge_DsDh(w, RayAngles(x,h), k*(1+t), 1.0)[1], 0.0)
+    @test !iszero(ref) && isapprox(dv, ref; rtol=512eps(), atol=0)
+end
+
+@testset "Image switch and scale at double grazing" begin
+    # This opening rounds nπ upwards. The reflected + image has already
+    # changed at the represented n even though 2x < alpha - Float64(π).
+    a = nextfloat(Float64(π), 2)
+    b = (a - Float64(π) + (a/π - 1)*π)/4
+    for (alpha, x, k, l) in ((a, b, 2.0, 1.5),
+                              (2π, 1e-170, 1e-300, 1e300),
+                              (2π, 1e-125, 1e-300, 1e130),
+                              (1.5π, 1e-170, 4e-300, 1e300))
+        w = Wedge(alpha)
+        ref = setprecision(BigFloat, 1600) do
+            passive_wedge_oracle(big(π)*wedge_n(w), x, x, k, l; digits=460)
+        end
+        ds, dh = wedge_DsDh(w, RayAngles(x,x), k, l)
+        @test !iszero(ds) && isapprox(ds, ref[1]; rtol=128eps(), atol=0)
+        @test dh ≈ ref[2] rtol=128eps() atol=0
+    end
+end
+
+@testset "Representable far-field products below normal angle precision" begin
+    t, h, k = nextfloat(0.0), 5e-8, 1e-300
+    for w in (Wedge(1.5π), Wedge(2π))
+        ref = setprecision(BigFloat, 1536) do
+            n = BigFloat(wedge_n(w))
+            p = BigFloat(π)
+            g(b) = cot((p+b)/(2n)) + cot((p-b)/(2n))
+            c = -cis(-p/4)/(2n*sqrt(2p*k))
+            c*(g(BigFloat(t)-h)-g(BigFloat(t)+h))
+        end
+        for ang in (RayAngles(h,t), RayAngles(t,h))
+            ds = first(wedge_DsDh(w, ang, k, Inf))
+            @test !iszero(ds) && isapprox(ds, ref; rtol=128eps(), atol=0)
+        end
+    end
+end
+
+@testset "A fixed half-plane may carry a zero opening tangent" begin
+    g(x) = RayAngles(5e-8+x, (2π-5e-8)+0.3x)
+    for i in 1:2
+        f(t) = wedge_DsDh(Wedge(2π), g(t), 2.0, 1.5)[i]
+        h(t) = wedge_DsDh(Wedge(2π+zero(t)), g(t), 2.0, 1.5)[i]
+        @test ForwardDiff.derivative(f, 0.0) ≈ ForwardDiff.derivative(h, 0.0) rtol=64eps() atol=0
+    end
+    w = Wedge(3.1730085801256913)
+    ang = RayAngles(0.031415926535898184, 6.938893903907228e-18)
+    exact = passive_wedge_oracle(big(π)*wedge_n(w), ang.phi, ang.phip, 2.0, 1.5)
+    @test first(wedge_DsDh(w, ang, 2, 1.5)) ≈ exact[1] rtol=128eps() atol=0
+end
