@@ -130,7 +130,7 @@ Combining Steps 5 and 6:
 
 This identity is exact for all complex ``x`` on the principal branch.
 
-For nonnegative `Float32` and `Float64` arguments, `F_utd` evaluates scaled
+For finite positive `Float32` and `Float64` arguments, `F_utd` evaluates scaled
 polynomials in double precision. On ``0 \leq x \leq 1``, the polynomial
 approximates ``F(t^2)/t`` for ``t=\sqrt x``. Multiplication by ``t`` restores
 the exact zero at the origin. For larger inputs set ``t=1/\sqrt x`` and
@@ -144,7 +144,15 @@ Their limits are ``-3/4`` and ``1/2``. This keeps the imaginary tail
 when the real part rounds to one. The three reciprocal intervals meet at
 ``x=4`` and ``x=16``. The generator in `tools/real_transition_coefficients.jl`
 uses Chebyshev nodes and the independent high-precision test evaluator.
-For other real types the general method requires complex `erfcx` support.
+
+For ``x\ge 2^{28}`` the leading terms ``1+i/(2x)`` suffice. With
+``u=t^2`` and Gaussian weight ``e^{-t^2}/\sqrt{\pi}``, the integrand
+``(1-iu/x)^{-1}`` has real and imaginary parts
+``1/(1+(u/x)^2)`` and ``(u/x)/(1+(u/x)^2)``. The errors in the two
+leading terms are bounded by ``3/(4x^2)`` and ``15/(8x^3)``, respectively,
+from the second and third moments of ``u``. The implementation evaluates
+`0.5/x` directly to retain subnormal imaginary parts.
+Other real types require complex `erfcx` support.
 
 ## Step-by-step derivation: erfc to erfcx
 

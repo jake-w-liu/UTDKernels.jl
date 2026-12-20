@@ -3,6 +3,30 @@ Wedge geometry helpers: angular differences, KP integers N_j, and
 transition arguments a_j.
 """
 
+# A narrower period can change the side of the pole before the
+# subtraction promotes its result. Use the precision of the two angular
+# operands for the whole expression. A wider k or L does not enter here.
+@inline function _kp_angular_operand(x, y)
+    a, b = _primal_value(x), _primal_value(y)
+    if a isa Union{Float16,Float32} && b isa Union{Float32,Float64} && sizeof(a) < sizeof(b)
+        return x + zero(b)
+    end
+    return x
+end
+
+@inline _kp_image_offset(beta, N, n, period_pi=π) =
+    2 * _kp_angular_operand(n, beta) * period_pi * N - beta
+
+# A mirror about a rounded face need not preserve the image period
+# seen by a wider ray. This is a chart decision, independent of AD seeds.
+@inline function _kp_face_period_differs(wedge, angle)
+    alpha = _primal_value(wedge.alpha)
+    alpha isa Union{Float16,Float32} || return false
+    index = _primal_value(wedge_n(wedge))
+    wider = _kp_angular_operand(index, angle)
+    return typeof(wider) !== typeof(index) && wider*π != alpha
+end
+
 # With 0 ≤ φ,φ′ ≤ nπ, orders beyond ±2 are possible only if
 # 2n < 1. Their phase can lose all fractional bits before sin or cot.
 @inline _kp_high_order(N::Int) = N > 2 || N < -2
@@ -167,7 +191,7 @@ function kp_aj(beta::Real, N::Int, n::Real)
         t=sin(_kp_high_numerator(beta,s,N,n)/2)
         return (2t)*t
     end
-    arg = (2 * n * π * N - beta) / 2
+    arg = _kp_image_offset(beta, N, n) / 2
     2 * cos(arg)^2
 end
 
@@ -177,7 +201,7 @@ end
 Cotangent argument ψ = (π ± β) / (2n) for the KP four-term structure.
 """
 function cotangent_arg(beta::Real, sign_pm::Int, n::Real)
-    angle = π + sign_pm * beta
+    angle = π + sign_pm * _kp_angular_operand(beta, n)
     # Scale in the promoted angular type, before doubling the opening.
     n isa Rational && return angle / (2 * (one(angle) * n))
     angle / (2 * n)
@@ -195,29 +219,31 @@ Returns a NamedTuple with fields:
   - `aj`: `NTuple{4,<:Real}` (distance parameters)
   - `beta`: `NTuple{4,<:Real}` (angular differences for each term)
 """
-function kp_four_terms(phi::Real, phip::Real, n::Real)
+kp_four_terms(phi::Real, phip::Real, n::Real) = _kp_four_terms(kp_aj, phi, phip, n)
+
+function _kp_four_terms(distance, phi, phip, n)
     beta_minus = phi - phip
     beta_plus  = phi + phip
 
     # Term 1: (π + β⁻)/(2n), N from β⁻ + π condition
     psi1 = cotangent_arg(beta_minus, +1, n)
     N1   = kp_Nj(beta_minus, +1, n)
-    a1   = kp_aj(beta_minus, N1, n)
+    a1   = distance(beta_minus, N1, n)
 
     # Term 2: (π - β⁻)/(2n), N from β⁻ - π condition
     psi2 = cotangent_arg(beta_minus, -1, n)
     N2   = kp_Nj(beta_minus, -1, n)
-    a2   = kp_aj(beta_minus, N2, n)
+    a2   = distance(beta_minus, N2, n)
 
     # Term 3: (π + β⁺)/(2n), N from β⁺ + π condition
     psi3 = cotangent_arg(beta_plus, +1, n)
     N3   = kp_Nj(beta_plus, +1, n)
-    a3   = kp_aj(beta_plus, N3, n)
+    a3   = distance(beta_plus, N3, n)
 
     # Term 4: (π - β⁺)/(2n), N from β⁺ - π condition
     psi4 = cotangent_arg(beta_plus, -1, n)
     N4   = kp_Nj(beta_plus, -1, n)
-    a4   = kp_aj(beta_plus, N4, n)
+    a4   = distance(beta_plus, N4, n)
 
     return (
         psi  = (psi1, psi2, psi3, psi4),

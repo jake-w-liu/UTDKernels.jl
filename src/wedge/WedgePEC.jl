@@ -78,7 +78,7 @@ end
     Nj = terms.Nj[j]
     _kp_reduce_image(Nj,n) && return _kp_high_numerator(β,s,Nj,n,pi_value)
     period_pi = pi_value === nothing ? π : pi_value
-    u = 2 * n * period_pi * Nj - β
+    u = _kp_image_offset(β, Nj, n, period_pi)
     T = typeof(float(_primal_value(u)))
     πT = zero(u) + (pi_value === nothing ? T(π) : pi_value)
     target = s == +1 ? πT : -πT
@@ -94,6 +94,39 @@ end
     return _kp_transition_numerator(j, terms, n)/(2n)
 end
 
+# The pole index is discrete. For a fixed image, the numerator
+# s(φ ± φ′) + π(1 - 2sNn) is affine in all three live angles. Retain
+# the rounding residue of φ ± φ′ and the low part of π, especially
+# when a large kL amplifies a small angular error. The exact boundary
+# convention and the wide reduction for high images remain unchanged.
+@inline function _kp_ray_detuning(j, terms, n, phi, phip)
+    d = _kp_transition_detuning(j, terms, n)
+    dp = _primal_value(d)
+    N = terms.Nj[j]
+    if !(dp isa Union{Float32,Float64}) || _kp_reduce_image(N, n) ||
+       !(sqrt(eps(typeof(dp))) < abs(dp) <= 0.25)
+        return d
+    end
+    x, y = Float64(_primal_value(phi)), Float64(_primal_value(phip))
+    j <= 2 && (y = -y)
+    b = x + y
+    v = b - x
+    tail = (x - (b - v)) + (y - v)
+    return _kp_low_detuning(terms.beta[j], _kp_term_sign_pm(j), N, n, b, tail)
+end
+
+@inline function _kp_low_detuning(beta, s, N, n, b, tail)
+    h = Float64(_primal_value(n))
+    shift = fma(-2.0s * N, h, 1.0)
+    num = fma(shift, Float64(π), s*b) +
+          fma(shift, _face_edge_pi_tail(Float64), s*tail)
+    # Add the linear perturbation before dividing, retaining mixed and
+    # higher derivatives of the reciprocal opening as well.
+    num += s * (beta - _primal_value(beta)) -
+           (2π * s * N) * (n - _primal_value(n))
+    return num / (2.0 * n)
+end
+
 function _effective_angles_for_kp(wedge::Wedge, ang::RayAngles)
     alpha = wedge.alpha
     phi  = wrap_angle(ang.phi, alpha)
@@ -107,6 +140,17 @@ function _effective_angles_for_kp(wedge::Wedge, ang::RayAngles)
     if _primal_value(phi) <= DEFAULT_TRANSITION_TOL &&
        _primal_iszero(ang.phi - alpha)
         phi = phi + alpha
+    end
+
+    # If a wider ray resolves the difference between α and nπ,
+    # retain the original coordinates at every nonzero offset. Mirror
+    # an exact n-face contact in either argument to preserve reciprocity.
+    if _kp_face_period_differs(wedge, phi)
+        at_source = _primal_iszero(ang.phip - alpha)
+        if at_source || _primal_iszero(ang.phi - alpha)
+            return (alpha - phi, alpha - (at_source ? ang.phip : phip), true)
+        end
+        return (phi, phip, false)
     end
 
     # At grazing incidence (φ' = 0 or φ' = α), β⁻ = β⁺ = φ in value. Keep the
@@ -193,7 +237,18 @@ function _cot_F_regularized(
                      typeof(float(real(k))), typeof(float(real(L))))
     CT = Complex{T}
     high = abs(_primal_value(psi)) > 5π/2 || _primal_value(n)<=0.5
-    phase = high ? detuning+zero(T) : psi
+    # Ordinary Float32 phases and reduced Float64 phases need separate
+    # evaluation types throughout the regularization and its fallback.
+    if high
+        return _cot_F_at_phase(Val(true), detuning + zero(T), psi, a, k, L,
+            n, detuning, negative_side, transition_threshold, scale, CT)
+    end
+    return _cot_F_at_phase(Val(false), psi, psi, a, k, L,
+        n, detuning, negative_side, transition_threshold, scale, CT)
+end
+
+function _cot_F_at_phase(::Val{high}, phase, psi, a, k, L, n, detuning,
+                         negative_side, transition_threshold, scale, ::Type{CT}) where {high,CT}
     near_transition = _kp_near_transition(phase, a, transition_threshold)
 
     if isinf(L)
@@ -224,26 +279,53 @@ function _cot_F_regularized(
         return scale * CT(cot(phase))
     end
 
-    if near_transition
+    # At a paired pole, a = 2sin²(nd) and cot(ψ) = cot(d). Evaluating
+    # them from separately rounded angles leaves an O(eps/d²) term in
+    # the angular derivative. Cancel the zero against the pole before
+    # differentiation over the local interval already used for high images.
+    paired = _passive_supported_type(detuning) && _passive_supported_type(k) &&
+             _passive_supported_type(L) && 0 < abs(_primal_value(detuning)) <= 0.25 &&
+             abs(_primal_value(a)) <= 0.25
+    positive_real = k isa Real && L isa Real &&
+                    _primal_value(k) > 0 && _primal_value(L) > 0
+    if near_transition || (paired && (positive_real || _number_isfinite(k * L)))
         # Cancel sin(detuning) analytically. An artificial nonzero offset has
         # transition coordinate proportional to sqrt(kL), so it cannot stand
         # for the exact boundary across frequency and distance scales. Keeping
         # detuning live also preserves the one-sided angular derivatives.
-        root_kL = if k isa Real && L isa Real &&
-                     _primal_value(k) > 0 && _primal_value(L) > 0
-            k_eval, L_eval, unit = promote(float(k), float(L), one(float(k)))
+        root_kL = if positive_real
+            k_eval, L_eval, unit = promote(float(k), float(L), 1.0)
             _scaled_sqrt_product(k_eval, L_eval, unit)
         else
-            product = k * L
+            product = (k + 0.0) * (L + 0.0)
             _number_isfinite(product) || throw(DomainError(product,
                 "non-finite transition scale k*L"))
             safe_sqrt(product)
         end
-        # A local sine can underflow in the angular precision while
-        # its product with the transition scale is of order one.
-        d = high ? phase : detuning
+        # Widen the arithmetic, retaining the sign and any derivatives of
+        # the original angular difference. No artificial shift at zero.
+        d = high ? phase : detuning + 0.0
         side = negative_side ? -one(d) : one(d)
         local_root = root_kL * (side * sin(n * d))
+        if paired && !near_transition && positive_real
+            r = sqrt(2.0) * local_root
+            if 0 <= _primal_value(r) <= 1
+                if r isa Float64
+                    geometry = n * cos(d) * _sin_over_argument(n*d) / _sin_over_argument(d)
+                    value = (side * sqrt(2.0) * geometry * _real_transition_ratio(r)) *
+                            (scale * root_kL)
+                    _number_isfinite(value) && return value
+                end
+                # Dual roots use the analytic erfcx form below, including
+                # for derivative orders above the polynomial degree.
+            elseif _primal_value(r) > 1
+                arg = r * r
+                if _number_isfinite(arg)
+                    value = (scale * cot(d)) * F_utd(arg)
+                    _number_isfinite(value) && return value
+                end
+            end
+        end
         if _passive_supported_type(local_root) &&
            _primal_value(abs(local_root)) >= sqrt(PASSIVE_LARGE_RADIUS / 2)
             # Away from the transition in scaled coordinates, use the same
@@ -360,6 +442,37 @@ function _cot_F_regularized(
     throw(DomainError((psi, a, k, L), "cotangent-transition product is non-finite"))
 end
 
+# A reduced image can require wider arithmetic than the original
+# azimuths. Evaluate each distance together with its signed detuning so
+# an ordinary Float32 ray never has to box four mixed-width distances.
+@inline _pec_four_terms(phi, phip, n) = kp_four_terms(phi, phip, n)
+@inline _pec_four_terms(phi::Float32, phip::Float32, n::Float32) =
+    _kp_four_terms((_, _, _) -> nothing, phi, phip, n)
+
+@inline _kp_term_distance(terms, j, n) =
+    terms.aj[j] === nothing ? kp_aj(terms.beta[j], terms.Nj[j], n) : terms.aj[j]
+
+@inline function _pec_kp_term(j, terms, n, k, L, C, phi, phip)
+    a = _kp_term_distance(terms, j, n)
+    # At a fixed half-plane both images have a=2sin²(2d), but only
+    # one has a pole. The other has cot(π/2-d)=tan(d). Form it from
+    # the same side of the pole, using this image's own L. Otherwise
+    # the derivative of √a can give the wrong one-sided curvature.
+    if _primal_value(n) == 2 && _scalar_exact_zero(n - 2) && !isinf(L) &&
+       abs(_primal_value(a)) <= _kp_transition_threshold(terms.psi[j], a) &&
+       abs(sin(_primal_value(terms.psi[j]))) > 0.5
+        partner = isodd(j) ? j + 1 : j - 1
+        d = _kp_ray_detuning(partner, terms, n, phi, phip)
+        if abs(_primal_value(d)) <= 0.25
+            return _cot_F_regularized(d, 2sin(2d)^2, k, L;
+                n=n, detuning=d, scale=C*tan(d)^2)
+        end
+    end
+    detuning = _kp_ray_detuning(j, terms, n, phi, phip)
+    return _cot_F_regularized(terms.psi[j], a, k, L;
+        n=n, detuning=detuning, scale=C)
+end
+
 """
     pec_wedge_DsDh(wedge, ang, k, L; convention=EXP_IWT) -> (Ds, Dh)
 
@@ -394,7 +507,7 @@ function pec_wedge_DsDh(
     # PEC σ-signs are face-symmetric.
     phi, phip, _ = _effective_angles_for_kp(wedge, ang)
 
-    terms = kp_four_terms(phi, phip, n)
+    terms = _pec_four_terms(phi, phip, n)
     C = pec_wedge_prefactor(k, n)
     CT = typeof(C)
 
@@ -402,12 +515,7 @@ function pec_wedge_DsDh(
     Dh = zero(CT)
 
     for j in 1:4
-        psi_j = terms.psi[j]
-        a_j   = terms.aj[j]
-        detuning_j = _kp_transition_detuning(j, terms, n)
-
-        contrib = _cot_F_regularized(psi_j, a_j, k, L;
-            n = n, detuning = detuning_j, scale = C)
+        contrib = _pec_kp_term(j, terms, n, k, L, C, phi, phip)
         Ds += PEC_SIGMA_SOFT[j] * contrib
         Dh += PEC_SIGMA_HARD[j] * contrib
     end
@@ -451,45 +559,13 @@ function pec_wedge_DsDh(
         Lro, Lrn = Lrn, Lro
     end
 
-    terms = kp_four_terms(phi, phip, n)
+    terms = _pec_four_terms(phi, phip, n)
     C = pec_wedge_prefactor(k, n)
 
-    c1 = _cot_F_regularized(
-        terms.psi[1],
-        terms.aj[1],
-        k,
-        Li;
-        n = n,
-        detuning = _kp_transition_detuning(1, terms, n),
-        scale = C,
-    )
-    c2 = _cot_F_regularized(
-        terms.psi[2],
-        terms.aj[2],
-        k,
-        Li;
-        n = n,
-        detuning = _kp_transition_detuning(2, terms, n),
-        scale = C,
-    )
-    c3 = _cot_F_regularized(
-        terms.psi[3],
-        terms.aj[3],
-        k,
-        Lrn;
-        n = n,
-        detuning = _kp_transition_detuning(3, terms, n),
-        scale = C,
-    )
-    c4 = _cot_F_regularized(
-        terms.psi[4],
-        terms.aj[4],
-        k,
-        Lro;
-        n = n,
-        detuning = _kp_transition_detuning(4, terms, n),
-        scale = C,
-    )
+    c1 = _pec_kp_term(1, terms, n, k, Li, C, phi, phip)
+    c2 = _pec_kp_term(2, terms, n, k, Li, C, phi, phip)
+    c3 = _pec_kp_term(3, terms, n, k, Lrn, C, phi, phip)
+    c4 = _pec_kp_term(4, terms, n, k, Lro, C, phi, phip)
 
     common = c1 + c2
     refl = c3 + c4

@@ -4,11 +4,11 @@
 
 ## Overview
 
-UTDKernels.jl provides a numerically robust Julia implementation of the Kouyoumjian--Pathak (KP) uniform theory of diffraction (UTD) for both **perfectly electrically conducting (PEC)** and **impedance** wedges. The package evaluates the UTD transition function via the scaled complementary error function (`erfcx`) to avoid overflow/underflow cancellation in practical regimes, and includes a regularised cotangent--transition-function product that eliminates the ``\infty \cdot 0`` singularity at shadow boundaries.
+UTDKernels.jl provides a numerically robust Julia implementation of the Kouyoumjian--Pathak (KP) uniform theory of diffraction (UTD) for both **perfectly electrically conducting (PEC)** and **impedance** wedges. The package evaluates the UTD transition function with separate real and complex formulas and includes a regularised cotangent--transition-function product that eliminates the ``\infty \cdot 0`` singularity at shadow boundaries.
 
 Key features:
 
-- **PEC wedge diffraction** via the four-term KP structure with overflow-free `erfcx` and regularised cot-``F`` product
+- **PEC wedge diffraction** via the four-term KP structure with a regularised cot-``F`` product
 - **Impedance wedge diffraction** via the Holm (2000) heuristic with face-specific Fresnel reflection coefficients and incident-term product weights
 - **Maliuzhinets exact solution** for validation: spectral function method with adaptive quadrature
 - **Fresnel reflection coefficients** for TE/TM polarisations with complex permittivity support

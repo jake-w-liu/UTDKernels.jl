@@ -273,7 +273,12 @@ half-plane.
 
 ## Flat-plane degenerate case
 
-For ``\alpha = \pi`` (flat conducting plane, no edge), the diffraction coefficients should vanish identically. The four KP cotangent terms cancel analytically when ``n = 1``:
+A plane with ``\alpha=\pi`` has no diffracting edge. Away from the
+reflection boundary, the two terms of each pair cancel. Exactly at
+``\phi+\phi'=\pi``, the positive-side convention counts both reflected
+geometrical-optics rays as lit. Each reflection pole then subtracts half
+of one reflected wave. The total field contains the incident wave and
+one reflection, just as it does on either side.
 
 ```@example validation
 w_flat = Wedge(π)

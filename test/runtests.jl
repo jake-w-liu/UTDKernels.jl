@@ -8,6 +8,7 @@ using Test
     include("test_moderate_real_transition.jl")
     include("test_real_transition.jl")
     include("test_real_transition_ad.jl")
+    include("test_wedge_pole_sensitivities.jl")
     include("test_finite_edge.jl")
     include("test_finite_edge_cancellation.jl")
     include("test_wedge_face_edge.jl")

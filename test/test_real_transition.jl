@@ -24,7 +24,15 @@ include("support/passive_transition_oracle.jl")
             @test real(F_utd(x)) ≈ real(reference) rtol=8eps(Float64)
             @test imag(F_utd(x)) ≈ imag(reference) rtol=8eps(Float64)
         end
-        @test F_utd(T(Inf)) == 1
+        for x in T.((2^28, 1e16, floatmax(T)))
+            @test F_utd(x) === complex(1.0, 0.5/Float64(x))
+        end
+        @test F_utd(T(Inf)) === one(Complex{T})
+        for x in (zero(T), -zero(T), T(Inf))
+            d = F_utd(ForwardDiff.Dual(x, zero(T)))
+            @test complex(ForwardDiff.value(real(d)), ForwardDiff.value(imag(d))) === F_utd(x)
+            @test F_utd(x) === UTDKernels._F_utd_erfcx(x)
+        end
         @test iszero(F_utd(-zero(T)))
         @test_throws DomainError F_utd(T(NaN))
         @test_throws DomainError F_utd(-T(Inf))
@@ -37,6 +45,10 @@ include("support/passive_transition_oracle.jl")
 end
 
 @testset "Positive axis values agree exactly through ForwardDiff" begin
+    for x in (1, 1//2, Float16(0.5))
+        d = F_utd(ForwardDiff.Dual(x, one(x)))
+        @test complex(ForwardDiff.value(real(d)), ForwardDiff.value(imag(d))) === F_utd(x)
+    end
     for T in (Float32,Float64), x in T.((1e-8,1e-5,0.25,1.,2.,3.99,4.,7.,65.))
         v = F_utd(x)
         d = F_utd(ForwardDiff.Dual(x,one(x)))

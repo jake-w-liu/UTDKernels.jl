@@ -23,9 +23,22 @@ end
 # Only these images supply the direct and two single-reflection GO rays.
 # A neighboring KP image can enter the same window at a nearly flat wedge.
 @inline _primary_image(j,Nj) = Nj[j]==(j==3 ? 1 : 0)
-@inline _wedge_image_transition(terms,j,threshold) =
+@inline _wedge_image_transition(terms,j,threshold,n=nothing) =
     _primary_image(j,terms.Nj) &&
-    UTDKernels._kp_near_transition(terms.psi[j],terms.aj[j],threshold)
+    UTDKernels._kp_near_transition(terms.psi[j],UTDKernels._kp_term_distance(terms,j,n),threshold)
+
+# GO visibility, propagation and diffraction must see the same angle.
+# Form sums and differences only after widening the angular inputs.
+# Explicit Cartesian offsets already encode the caller's crossing side.
+@inline function _field_angles(phi, phip, n, offsets)
+    offsets === nothing || return phi, phip, n
+    p, q, h = UTDKernels._primal_value.((phi, phip, n))
+    T = promote_type(typeof(p), typeof(q), typeof(h))
+    T <: Union{Float32,Float64} || return phi, phip, n
+    return UTDKernels._kp_angular_operand(phi, zero(T)),
+           UTDKernels._kp_angular_operand(phip, zero(T)),
+           UTDKernels._kp_angular_operand(n, zero(T))
+end
 
 """
     wedge_go_visibility(phi,phip,n;detunings=nothing)
@@ -36,15 +49,17 @@ Only near a pole do their signs replace rounded-azimuth comparisons.
 """
 function wedge_go_visibility(phi::Real,phip::Real,n::Real;detunings=nothing)
     all(UTDKernels._number_isfinite,(phi,phip,n)) && 0<UTDKernels._primal_value(n)<=2 || throw(ArgumentError("wedge angles and index must be finite with 0<n<=2"))
-    terms=UTDKernels.kp_four_terms(phi,phip,n)
+    phi, phip, n = _field_angles(phi, phip, n, detunings)
+    terms=UTDKernels._pec_four_terms(phi,phip,n)
     detunings===nothing || (length(detunings)==4 && all(UTDKernels._number_isfinite,detunings)) || throw(ArgumentError("detunings must contain four finite offsets"))
     incident=abs(UTDKernels._primal_value(phi-phip))<=pi
     reflection0=UTDKernels._primal_value(phi+phip)<=pi
     reflectionn=UTDKernels._primal_value(phi+phip-(2n-1)*pi)>=0
     threshold=UTDKernels._kp_transition_threshold(phi,phip,n)
     for j in 1:4
-        offset=detunings===nothing ? UTDKernels._kp_transition_detuning(j,terms,n) : detunings[j]
-        if _wedge_image_transition(terms,j,threshold)
+        if _wedge_image_transition(terms,j,threshold,n)
+            offset = detunings === nothing ?
+                UTDKernels._kp_ray_detuning(j,terms,n,phi,phip) : detunings[j]
             if j<=2
                 incident=!_wedge_negative_offset(offset,detunings)
             elseif j==3
@@ -75,6 +90,7 @@ function wedge_go_terms(phi::Real, phip::Real, n::Real, k::Real, s::Real,
                         pol::Symbol;detunings=nothing)
     all(isfinite,(k,s)) && k>0 && s>0 || throw(ArgumentError("k and observation distance must be positive and finite"))
     R = pol === :soft ? -1 : pol === :hard ? 1 : throw(ArgumentError("pol must be :soft or :hard"))
+    phi, phip, n = _field_angles(phi, phip, n, detunings)
     visible=wedge_go_visibility(phi,phip,n;detunings=detunings)
     S=phi+phip;d=phi-phip
     absent=zero(complex(phi+phip+n+k+s))
@@ -97,12 +113,18 @@ supply stable local cotangent offsets from the actual edge geometry.
 function wedge_pair_terms(phi::Real, phip::Real, n::Real, k::Real, L::Real; detunings=nothing)
     all(isfinite,(phi,phip,n,k)) && 0 < n <= 2 && k > 0 || throw(ArgumentError("angles and n must be finite, 0 < n <= 2, and k positive and finite"))
     L > 0 && (isfinite(L) || isinf(L)) || throw(ArgumentError("L must be positive and finite or +Inf"))
-    terms = UTDKernels.kp_four_terms(phi, phip, n)
+    phi, phip, n = _field_angles(phi, phip, n, detunings)
+    terms = UTDKernels._pec_four_terms(phi, phip, n)
     detunings === nothing || (length(detunings)==4 && all(isfinite,detunings)) || throw(ArgumentError("detunings must contain four finite local offsets"))
     threshold=UTDKernels._kp_transition_threshold(phi,phip,n)
     values = ntuple(4) do j
-        offset=detunings===nothing ? UTDKernels._kp_transition_detuning(j,terms,n) : detunings[j]
-        UTDKernels._cot_F_regularized(terms.psi[j],terms.aj[j],k,L;
+        # Angular calls share both factors and the one-sided curvature
+        # of the PEC kernel. Cartesian offsets carry their own signed
+        # crossing data and must survive angular rounding.
+        detunings === nothing && return UTDKernels._pec_kp_term(
+            j, terms, n, k, L, inv(sqrt(k)), phi, phip)
+        offset = detunings[j]
+        UTDKernels._cot_F_regularized(terms.psi[j],UTDKernels._kp_term_distance(terms,j,n),k,L;
             n=n, detuning=offset, negative_side=_wedge_negative_offset(offset,detunings),
             transition_threshold=threshold, scale=inv(sqrt(k)))
     end

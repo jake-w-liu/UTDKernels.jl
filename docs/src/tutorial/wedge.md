@@ -177,6 +177,13 @@ u^i(\rho, \phi) = e^{+ik\rho\cos(\phi - \phi')}.
     ambiguity at ``0 \leftrightarrow \alpha`` while preserving the ISB
     compensating discontinuity in ``\sin(\psi_2)``.
 
+    A ray in a wider floating-point type can resolve a difference between
+    the stored face angle ``\alpha`` and the image angle ``n\pi``. Mirroring
+    about the stored face would shift a reflection boundary. In that case
+    the PEC kernel mirrors exact contact at either ray and retains the
+    original angles at every nonzero offset. For scans across a face,
+    specify the opening and both rays at the same precision.
+
 When the incident wave strikes a wedge face, a reflected wave is produced. The geometrical-optics (GO) field is
 
 ```math

@@ -84,7 +84,7 @@ end
     F_utd(x::Number) -> Complex
 
 Evaluate the UTD transition function at `x` (real or complex).
-Nonnegative Float32 and Float64 values use scaled real-axis polynomials
+Finite positive Float32 and Float64 values use scaled real-axis polynomials
 with ComplexF64 output. Other real inputs use the general erfcx representation.
 The ForwardDiff extension
 uses the shared stable analytic derivative from positive real `x=4` to avoid
@@ -100,19 +100,29 @@ F_utd(x::Number) = _F_utd_erfcx(x)
 
 include("RealTransitionCoefficients.jl")
 
+# F(r²)/r is analytic at zero. Use the same scaled function for the
+# transition and for the finite product with a cotangent pole.
+@inline function _real_transition_ratio(r)
+    u = 2r - 1
+    return complex(evalpoly(u, _UTD_ROOT_RE), evalpoly(u, _UTD_ROOT_IM))
+end
+
 # Restrict this real-axis specialization to ordinary machine floats. Dual
 # numbers and complex continuations keep the analytic methods. Promote before
 # taking the square root, preserving the existing ComplexF64 output contract.
 function F_utd(x::Union{Float32,Float64})
-    x >= 0 || return _F_utd_erfcx(x)
+    isfinite(x) && x > 0 || return _F_utd_erfcx(x)
     v = Float64(x)
+    # For u=t², the Gaussian representation averages 1/(1-iu/x).
+    # The errors in (1, 1/(2x)) are at most E[u²]/x² = 3/(4x²)
+    # and E[u³]/x³ = 15/(8x³). From 2^28 they are below half an
+    # ulp of each leading term. Divide once, even for subnormal tails.
+    v >= 0x1p28 && return complex(1.0, 0.5/v)
     root = sqrt(v)
     if v <= 1
         # F(t²)/t is regular even at t=0. Factoring out t preserves the
         # small transition throughout the subnormal input range.
-        u = 2root - 1
-        return complex(root * evalpoly(u, _UTD_ROOT_RE),
-                       root * evalpoly(u, _UTD_ROOT_IM))
+        return root * _real_transition_ratio(root)
     end
 
     # On the reciprocal axis t=1/√x, interpolate (Re F - 1)/t⁴ and

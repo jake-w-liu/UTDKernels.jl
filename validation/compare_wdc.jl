@@ -9,10 +9,11 @@ Convention mapping:
 
 Known accuracy differences:
   - MATLAB FTF uses 8-point table interpolation (~3-4 digit accuracy).
-    UTDKernels uses erfcx (machine precision). Expect ~1% disagreement from FTF.
+    UTDKernels evaluates the transition without table interpolation.
   - At exact shadow/reflection boundaries, D flips sign. The two implementations
     may pick opposite sides → error of exactly 2.0 (sign flip, same magnitude).
-  - n=1.0 (flat plate) is degenerate: D → 0, comparisons are machine noise.
+  - For n=1, the pairs cancel off the shared reflection boundary. On the
+    boundary the isolated value depends on which GO rays are counted.
   - For small kL near boundaries, the MATLAB and erfcx regularizations differ.
 """
 
@@ -149,7 +150,7 @@ function run_comparison(; verbose=true, csvfile::AbstractString=CSV_FILE)
         "near_bnd"     => 0.10,    # 10% — both regularizations differ near poles
         "exact_bnd"    => Inf,     # skip — sign ambiguity at exact boundary
         "small_kL_bnd" => 0.20,    # 20% — MATLAB FTF is very crude at small x
-        "degenerate"   => Inf,     # skip — n=1.0 is machine noise
+        "degenerate"   => Inf,     # skip — flat-plane cancellation or coincident GO images
     )
 
     cat_labels = Dict(

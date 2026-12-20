@@ -135,7 +135,7 @@ end
 
 @inline function _branch_local_transition_detuning(beta, sigma::Int, N::Int, n)
     _kp_reduce_image(N,n) && return _kp_high_numerator(beta,sigma,N,n,nothing,true)
-    u = 2 * n * π * N - beta
+    u = _kp_image_offset(beta, N, n)
     T = typeof(float(_primal_value(u)))
     πT = zero(u) + T(π)
     target = sigma == +1 ? πT : -πT
@@ -288,6 +288,24 @@ end
     return wrap_angle(beta,2alpha),1
 end
 
+# A low order can also require reduction. Rounding the two large
+# factors independently leaves a spurious O(eps/δ²) term in G′.
+# For a narrow opening the represented n defines the image. Use it
+# for both factors and for the slope, even when β has more bits.
+@inline function _grazing_term_phase(beta, sigma, N, n, alpha)
+    if _kp_reduce_image(N,n)
+        return _grazing_image_angle(beta,sigma,N,n,alpha), true
+    end
+    if _primal_value(n) isa Union{Float16,Float32} &&
+       _primal_value(beta) isa Union{Float16,Float32,Float64}
+        d = _branch_local_transition_detuning(beta, sigma, N, n)
+        _primal_iszero(d) && throw(GrazingDomainError(
+            "the branch-local kernel is at a separate UTD transition; use pec_wedge_DsDh"))
+        return _kp_low_detuning(beta, sigma, N, n, Float64(_primal_value(beta)), 0.0), true
+    end
+    return cotangent_arg(beta,sigma,n), false
+end
+
 """
     two_term_kernel(beta, wedge, k, L)
 
@@ -309,8 +327,7 @@ function two_term_kernel(beta::Real, wedge::Wedge, k::Number, L::Number)
     isinf(L) && _kp_reciprocal_chart(_primal_value(n)) && return _grazing_far_pair(beta,n,wedge.alpha,false)
     function one_term(sigma::Int)
         N = kp_Nj(beta, sigma, n)
-        high = _kp_reduce_image(N,n)
-        psi = high ? _grazing_image_angle(beta,sigma,N,n,wedge.alpha) : cotangent_arg(beta,sigma,n)
+        psi, high = _grazing_term_phase(beta, sigma, N, n, wedge.alpha)
         a = high ? 2sin(n*psi)^2 : kp_aj(beta, N, n)
         if high && !_primal_iszero(psi) && abs(_primal_value(psi))<=0.25
             return _cot_F_regularized(psi,a,k,L;n,detuning=psi,transition_threshold=0.25)
@@ -506,8 +523,7 @@ function two_term_kernel_derivative(beta::Real, wedge::Wedge, k::Number, L::Numb
     reduce_arguments = beta_primal isa Float64 && alpha_primal isa Float64
     function one_term(sigma::Int)
         N = kp_Nj(beta, sigma, n)
-        high = _kp_reduce_image(N,n)
-        psi = high ? _grazing_image_angle(beta,sigma,N,n,wedge.alpha) : cotangent_arg(beta,sigma,n)
+        psi, high = _grazing_term_phase(beta, sigma, N, n, wedge.alpha)
         a = high ? 2sin(n*psi)^2 : kp_aj(beta, N, n)
         if high && !_primal_iszero(psi) && abs(_primal_value(psi))<=0.25
             root=sqrt(k+0.0)*sqrt(L+0.0)
@@ -521,7 +537,7 @@ function two_term_kernel_derivative(beta::Real, wedge::Wedge, k::Number, L::Numb
                 "kernel derivative is singular/non-smooth at a separate UTD transition",
             ))
         end
-        da = high ? sigma*sin(2*(n+0.0)*psi) : sin(2*n*π*N-beta)
+        da = high ? sigma*sin(2*(n+0.0)*psi) : sin(_kp_image_offset(beta, N, n))
         if !high && reduce_arguments && _grazing_term_is_reduced(beta_primal, sigma, alpha_primal, N)
             distance, nu = _grazing_pole_distance(beta_primal, sigma, alpha_primal)
             detuning = _grazing_transition_offset(beta_primal, N, alpha_primal)
@@ -584,7 +600,9 @@ function _distance_to_half_integer(q::Real)
 end
 
 function _minimum_term_margins(beta_lo, beta_hi, sigma::Int, n::Real, N::Int, kL,phi,h,alpha)
-    T = typeof(float(real(n)))
+    # The certificate and the evaluated phase must use the same period.
+    # A low-precision π can hide an exact pole at an interval endpoint.
+    T = typeof(float(real(_kp_angular_operand(n, beta_lo))))
     πT = T(π)
     if _kp_reduce_image(N,n)
         # Keep both endpoints on N. A far-field interval can cross the
@@ -603,14 +621,17 @@ function _minimum_term_margins(beta_lo, beta_hi, sigma::Int, n::Real, N::Int, kL
     end
     psi_lo = (πT + sigma * beta_lo) / (2n)
     psi_hi = (πT + sigma * beta_hi) / (2n)
-    min_sin = if _contains_lattice_point(psi_lo, psi_hi, zero(T), πT)
+    u_lo = _kp_image_offset(beta_hi, N, n, πT)
+    u_hi = _kp_image_offset(beta_lo, N, n, πT)
+    # The normalized ψ can round one ulp away from a pole even when
+    # the represented image numerator vanishes. Check it before division.
+    min_sin = if u_lo <= sigma * πT <= u_hi ||
+                 _contains_lattice_point(psi_lo, psi_hi, zero(T), πT)
         zero(T)
     else
         min(abs(sin(psi_lo)), abs(sin(psi_hi)))
     end
 
-    u_lo = 2n * πT * N - beta_hi
-    u_hi = 2n * πT * N - beta_lo
     min_a = if _contains_lattice_point(u_lo, u_hi, πT, 2πT)
         zero(T)
     else
@@ -760,6 +781,13 @@ function _interval_report_local(
         return _empty_report(face, h, "interval leaves the exterior angular region")
     end
     n = wedge_n(wedge)
+    # Reflection about the stored face replaces β by 2α-β. The image
+    # period is 2nπ in the ray precision. If α was stored more narrowly,
+    # this substitution can cross the pole. Only at the face seam does
+    # the original four-term problem already use the mirrored coordinates.
+    if face === :n && !iszero(h_primal) && _kp_face_period_differs(wedge, h_primal)
+        return _empty_report(face, h, "mirroring would change the image period")
+    end
     beta_lo = phi - h
     beta_hi = phi + h
     # In the infinite-distance F → 1 limit, the soft coefficient reduces to an F-free closed
@@ -777,12 +805,17 @@ function _interval_report_local(
         )
     end
 
-    kL = _grazing_scale(k,L,_kp_reciprocal_chart(_primal_value(n)))
+    # Certification concerns the closed interval of values. A dual
+    # comparison can use a tangent to break a tie at either endpoint.
+    # Keep the original live angles for quadrature and the derivative.
+    lo, hi, index, center, span, opening = _primal_value.((beta_lo,beta_hi,n,phi,h,alpha))
+    kL = _grazing_scale(k_primal, _primal_value(L), _kp_reciprocal_chart(index))
     min_sin = Inf
     min_x = Inf
     min_branch = Inf
     for (idx, sigma) in enumerate((+1, -1))
-        smin, xmin, bmin = _minimum_term_margins(beta_lo, beta_hi, sigma, n, sig_lo[idx], kL,phi,h,alpha)
+        smin, xmin, bmin = _minimum_term_margins(
+            lo, hi, sigma, index, sig_lo[idx], kL, center, span, opening)
         min_sin = min(min_sin, smin)
         if !farfield
             min_x = min(min_x, xmin)
@@ -1022,6 +1055,7 @@ function _farfield_pec_DsDh(wedge::Wedge, phi, h, k)
         scale=C*_stable_sin_pi_over_n(nf)
         return _checked_coefficients(-scale*sin(pf/nf)*sin(hf/nf)/u/v/r/t,scale/u/v+scale/r/t)
     end
+    n = _kp_angular_operand(n, phi)
     acc_g = zero(C)
     p_plus = zero(C)
     p_minus = zero(C)

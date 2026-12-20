@@ -763,6 +763,24 @@ end
     @test worst < 1e-10
 end
 
+isdefined(@__MODULE__, :passive_wedge_oracle) ||
+    include("support/passive_transition_oracle.jl")
+
+# At h below half a spacing the uncompensated four-term formula evaluates
+# the same kernel twice. A compensated angular sum may recover part of the
+# difference. Check the raw result on the scale of the pair, and require
+# relative accuracy for each routed coefficient independently.
+function _tiny_grazing_reference(w, phi, h, k, L)
+    n = wedge_n(w)
+    isfinite(L) && return passive_wedge_oracle(big(π)*n, phi, h, k, L)
+    return setprecision(BigFloat, 384) do
+        p, t, m = BigFloat(phi), BigFloat(h), BigFloat(n)
+        g(x) = cot((big(π) - x)/(2m)) + cot((big(π) + x)/(2m))
+        c = -cis(-big(π)/4)/(2m * sqrt(2big(π)*k))
+        c*(g(p-t) - g(p+t)), c*(g(p-t) + g(p+t))
+    end
+end
+
 @testset "wedge_DsDh keeps precision on interior wedges" begin
     Wi = Wedge(0.7π)
     phi = 0.35π
@@ -775,7 +793,11 @@ end
     auto = wedge_DsDh(Wi, RayAngles(phi, h), K, L)[1]
     four = pec_wedge_DsDh(Wi, RayAngles(phi, h), K, L)[1]
     @test _rel(auto, ref) < 1e-10
-    @test four == 0 || _rel(four, ref) > 0.9
+    soft, hard = _tiny_grazing_reference(Wi, phi, h, K, L)
+    @test _rel(auto, soft) < 2e-13
+    @test abs(four - soft) < 32eps() * abs(hard)
+    uncorrected = two_term_kernel(phi-h, Wi, K, L) - two_term_kernel(phi+h, Wi, K, L)
+    @test iszero(uncorrected) && !iszero(soft)
 end
 
 @testset "wedge_DsDh preserves reciprocal observation-face grazing" begin
@@ -789,8 +811,13 @@ end
 
             @test _rel(observation_grazing[1], incident_grazing[1]) < 2e-13
             @test _rel(observation_grazing[2], incident_grazing[2]) < 2e-13
-            @test raw_observation[1] == 0 ||
-                  _rel(raw_observation[1], incident_grazing[1]) > 0.5
+            ref = _tiny_grazing_reference(w, phi, h, K, Lval)
+            @test phi - h == phi + h && !iszero(ref[1])
+            for j in 1:2
+                @test _rel(incident_grazing[j], ref[j]) < 2e-13
+                @test _rel(observation_grazing[j], ref[j]) < 2e-13
+                @test abs(raw_observation[j] - ref[j]) < 32eps() * abs(ref[2])
+            end
 
             # Equal three-distance calls must retain the reciprocal continuation.
             @test wedge_DsDh(w, RayAngles(h, phi), K, Lval, Lval, Lval) ==

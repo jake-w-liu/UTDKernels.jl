@@ -97,16 +97,12 @@ function impedance_wedge_DsDh(
     n = wedge_n(w)
 
     phi, phip = _effective_angles_for_holm(w, ang)
-    terms = kp_four_terms(phi, phip, n)
+    terms = _pec_four_terms(phi, phip, n)
     C = pec_wedge_prefactor(k, n)
 
     # Compute the four cot·F products
     c = ntuple(4) do j
-        _cot_F_regularized(
-            terms.psi[j], terms.aj[j], k, L;
-            n = n, detuning = _kp_transition_detuning(j, terms, n),
-            scale = C,
-        )
+        _pec_kp_term(j, terms, n, k, L, C, phi, phip)
     end
 
     # Holm's Fresnel angles use the nearer of the incident and diffracted rays
@@ -188,17 +184,13 @@ function impedance_wedge_DsDh(
     n = wedge_n(w)
 
     phi, phip = _effective_angles_for_holm(w, ang)
-    terms = kp_four_terms(phi, phip, n)
+    terms = _pec_four_terms(phi, phip, n)
     C = pec_wedge_prefactor(k, n)
 
     # Each term gets its own L
     L_per_term = (Li, Li, Lrn, Lro)
     c = ntuple(4) do j
-        _cot_F_regularized(
-            terms.psi[j], terms.aj[j], k, L_per_term[j];
-            n = n, detuning = _kp_transition_detuning(j, terms, n),
-            scale = C,
-        )
+        _pec_kp_term(j, terms, n, k, L_per_term[j], C, phi, phip)
     end
 
     # Apply Holm's observation/source minimum-angle prescription to this

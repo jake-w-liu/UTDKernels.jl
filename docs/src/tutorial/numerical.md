@@ -59,11 +59,14 @@ The function ``\operatorname{erfcx}(z)`` is bounded for ``\operatorname{Re}(z) \
 |\operatorname{erfcx}(z)| \le \max\!\left(1,\;\frac{1}{\sqrt{\pi}\,\operatorname{Re}(z)}\right).
 ```
 
-No exponentially large or small intermediate values appear in the implemented formula. In the validated operating regimes used by the package tests and examples, the result tracks reference values to near machine precision.
+The scaled representation avoids large exponential factors. For positive
+`Float32` and `Float64` arguments, `F_utd` evaluates the real and imaginary
+parts separately. This preserves the small imaginary part as the real part
+approaches one. See [The UTD Transition Function](@ref transition).
 
 ```@example numerical
 using UTDKernels
-# erfcx form works for arbitrarily large x
+# Inspect the imaginary tail as the real part rounds to one.
 for x in [1e2, 1e4, 1e8, 1e12]
     println("F($x) = $(F_utd(x)),  |F| = $(abs(F_utd(x)))")
 end
@@ -78,88 +81,65 @@ The diffraction coefficient contains the product ``\cot(\psi_j) \cdot F(X_j)``. 
 - ``\sin(\psi_j) \to 0``, so ``\cot(\psi_j) = \cos(\psi_j)/\sin(\psi_j) \to \pm\infty``.
 - ``a_j \to 0``, so ``X_j = kLa_j \to 0``, and ``F(X_j) \to 0``.
 
-The product ``\cot(\psi_j) \cdot F(X_j)`` has a **finite limit** (this is the entire point of UTD), but the naive floating-point evaluation produces
+The diffracted term has two finite one-sided limits for a finite, positive
+distance. Direct evaluation can nevertheless produce `NaN`. Even when the
+value looks accurate, its angular derivative can lose most of its digits.
+The derivative of each factor contributes a term of order ``1/|d|``, where
+``d`` is the signed angle to the pole. These terms cancel only if both
+factors use the same angle.
+
+### Use one signed angle
+
+Let ``\psi_j=m\pi+d`` for the [selected KP image](@ref kp). Then
+``\cot\psi_j=\cot d`` and ``a_j=2\sin^2(nd)``. For positive real ``kL``,
+put ``r=\sqrt{2kL}\,|\sin(nd)|``. Close to the pole the exact product is
 
 ```math
-\underbrace{\cot(\psi_j)}_{\to \pm\infty} \times \underbrace{F(X_j)}_{\to 0} = \texttt{NaN}.
+\cot(\psi_j)F(kLa_j)
+= \operatorname{sgn}(d)\,n\sqrt{2kL}\,\cos d
+  \frac{\operatorname{sinc}(nd)}{\operatorname{sinc}(d)}
+  \frac{F(r^2)}{r},
+\qquad \operatorname{sinc}(t)=\frac{\sin t}{t}.
 ```
 
-### Analysis of the limit
-
-Near a boundary, let the angular deviation from the exact boundary be ``\delta`` (small). From the [KP Coefficients](@ref kp) chapter, both ``\sin(\psi_j)`` and ``g_j = \cos((2n\pi N_j - \beta_j)/2)`` vanish **linearly** in ``\delta``:
+Here ``\operatorname{sinc}(0)=1``. This definition uses radians directly.
+The last ratio has the regular continuation
 
 ```math
-\sin(\psi_j) \approx (-1)^m \cdot \frac{\delta}{2n}, \qquad g_j \approx \frac{\delta}{2},
+\frac{F(r^2)}{r}
+=\sqrt{\pi}\,e^{i\pi/4}\operatorname{erfcx}(e^{i\pi/4}r).
 ```
 
-where ``m`` is the boundary integer. Therefore:
+The signed angle comes from the angular numerator before division by
+``2n``. This avoids subtracting an integer multiple of ``\pi`` from an
+already rounded cotangent argument. For small positive real arguments the
+polynomial for the ratio can be evaluated directly. A dual-valued root
+retains the analytic continuation and its derivatives.
+
+### At the boundary
+
+For finite positive ``kL`` the two limits are
 
 ```math
-a_j = 2g_j^2 \approx \frac{\delta^2}{2}, \qquad X_j = kLa_j \approx \frac{kL\delta^2}{2}, \qquad \sqrt{X_j} \approx \sqrt{\frac{kL}{2}}\,|\delta|.
+\lim_{d\to 0^\pm}\cot(\psi_j)F(kLa_j)
+= \pm n\sqrt{2\pi kL}\,e^{i\pi/4}.
 ```
 
-The ratio that appears in the regularised form is
+The parity of ``m`` drops out because both the sine and cosine in the
+cotangent change sign together. At zero detuning the PEC coefficient uses
+the positive side. The derivative there describes that side. A derivative
+of the complete field must also account for the corresponding incident
+or reflected ray.
 
-```math
-\frac{|g_j|}{|\sin(\psi_j)|} = \frac{|\delta|/2}{|\delta|/(2n)} = n.
-```
+At a half-plane, the second image of the same ray pair shares the
+transition zero. Its cotangent is ``\tan d`` when the first is ``\cot d``.
+Multiplying the first product by ``\tan^2 d`` with the second image's own
+distance gives both terms the same one-sided square root. This matters
+for second derivatives even though the second term vanishes at the boundary.
 
-This shows that the linear parts cancel, and the ratio converges to the wedge parameter ``n``.
-
-### The regularised form
-
-Starting from the erfcx representation of ``F``:
-
-```math
-\cot(\psi_j)\,F(X_j) = \frac{\cos(\psi_j)}{\sin(\psi_j)} \cdot \sqrt{\pi X_j}\;e^{+i\pi/4}\;\operatorname{erfcx}(z_j),
-```
-
-where ``z_j = e^{+i\pi/4}\sqrt{X_j}``. Rearranging:
-
-```math
-\boxed{\cot(\psi_j)\,F(X_j) = \cos(\psi_j) \cdot \frac{\sqrt{\pi X_j}}{\sin(\psi_j)} \cdot e^{+i\pi/4} \cdot \operatorname{erfcx}(z_j).}
-```
-
-In this form:
-- ``\cos(\psi_j) \to (-1)^m`` (bounded, does not vanish),
-- ``\operatorname{erfcx}(z_j) \to \operatorname{erfcx}(0) = 1`` (bounded),
-- ``e^{+i\pi/4}`` is a constant phase,
-- the ratio ``\sqrt{\pi X_j}/\sin(\psi_j)`` is the critical factor.
-
-### The ratio ``\sqrt{\pi X_j}/\sin(\psi_j)``
-
-Using the linear approximations:
-
-```math
-\frac{\sqrt{\pi X_j}}{\sin(\psi_j)} \approx \frac{\sqrt{\pi \cdot kL \cdot \delta^2/2}}{(-1)^m \cdot \delta/(2n)} = (-1)^m \cdot \frac{2n\sqrt{\pi kL/2}}{1} = (-1)^m \cdot n\sqrt{2\pi kL}.
-```
-
-This is finite and nonzero. The implementation evaluates this ratio directly when ``|\sin(\psi_j)| < \sqrt{\varepsilon_{\text{mach}}} \approx 1.49 \times 10^{-8}``, avoiding the ``\infty \cdot 0`` cancellation.
-
-### Exact boundary handling
-
-At the **exact** boundary (``\delta = 0`` in floating point), both ``\sin(\psi_j)`` and ``a_j`` are exactly zero. The one-sided limits are
-
-```math
-\lim_{\delta \to 0^\pm} \cot(\psi_j)\,F(X_j) = \pm\cos(m\pi) \cdot n\sqrt{2\pi kL}\;e^{+i\pi/4},
-```
-
-which are finite but have opposite signs from the two sides.
-The implementation uses two explicit policies:
-
-1. **Finite ``L``:** evaluate a one-sided surrogate at angular offset ``\delta\psi = \varepsilon_{\text{tol}}``, computing ``\cot(\psi + \delta\psi)\,F(kL \cdot 2n^2\delta\psi^2)`` with matched ``a = 2n^2\delta\psi^2``. The offset sign is chosen from the angular detuning (lit-side default if detuning is numerically zero).
-2. **``L = \infty``:** use the exact far-field ``F \to 1`` branch away from a pole. At an exact transition sample, the remaining cotangent pole is divergent and the evaluator raises `DomainError`; assigning a finite midpoint would not represent the far-field limit.
-
-### Implementation thresholds
-
-The regularisation logic uses the machine-precision-derived threshold ``\varepsilon_{\text{tol}} = \sqrt{\varepsilon_{\text{mach}}} \approx 1.49 \times 10^{-8}`` (for Float64):
-
-1. ``|\sin(\psi_j)| > \varepsilon_{\text{tol}}``: use the regularised ratio form ``\cos(\psi) \cdot [\sqrt{\pi X}/\sin(\psi)] \cdot e^{+i\pi/4} \cdot \operatorname{erfcx}(z)``.
-2. ``|\sin(\psi_j)| \le \varepsilon_{\text{tol}}`` **and** ``|a_j| \le \varepsilon_{\text{tol}}`` with finite ``L``: exact boundary, evaluate one-sided surrogate at offset ``\delta\psi = \varepsilon_{\text{tol}}``.
-3. Exact-boundary samples with ``L = \infty``: raise `DomainError`; at nonzero detuning, evaluate the equivalent local cotangent to avoid cancellation in the angular argument.
-4. The same ``\varepsilon_{\text{tol}}`` threshold is used for both ``\sin(\psi_j)`` and ``a_j``, derived from ``\sqrt{\texttt{eps(Float64)}}``.
-
-Note: all paths use the regularised ratio form internally; the threshold only selects whether surrogate angles are needed.
+For ``L=\infty`` taken first, the transition factor is one away from
+the pole. The remaining cotangent diverges at the pole, where the
+evaluator raises `DomainError`.
 
 ```@example numerical
 # Demonstrate: regularised implementation gives finite values at the ISB
