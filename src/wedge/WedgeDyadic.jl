@@ -28,26 +28,6 @@ end
     complex(ldexp(real(z), exponent), ldexp(imag(z), exponent))
 @inline _max_component(z::Number) = max(abs(real(z)), abs(imag(z)))
 
-function _wedge_propagation_phase(k::Real, s::Real)
-    k0, s0 = promote(float(_primal_value(k)), float(_primal_value(s)))
-    high = -k0 * s0
-    if k0 isa Union{Float16,Float32,Float64} && isfinite(high)
-        low = fma(-k0, s0, -high)
-        if !iszero(low)
-            # The two floating-point arguments sum to the full represented
-            # product. Reduce each before multiplying their unit phasors.
-            target = cis(high) * cis(low)
-            if !_number_contains_ad(k) && !_number_contains_ad(s)
-                return target
-            end
-            germ = _cis_product(-k, s)
-            centre = complex(_primal_value(real(germ)), _primal_value(imag(germ)))
-            return centre == target ? germ : germ * (target / centre)
-        end
-    end
-    return _cis_product(-k, s)
-end
-
 function _wedge_gain_scale(imag_k::T, s::T) where {T<:AbstractFloat}
     iszero(imag_k) && return (one(T), 0)
     gain = imag_k * s
@@ -158,7 +138,7 @@ function pec_wedge_apply_sh(
         )
     end
 
-    phase_factor = _wedge_propagation_phase(real(k), s)
+    phase_factor = _propagation_phase(real(k), s)
     imag_k, s_eval, sp_eval = promote(float(imag(k)), float(s), float(sp))
     if s_eval isa Union{Float16,Float32,Float64}
         A_mantissa, A_exponent = _spreading_binary_scale(s_eval, sp_eval)

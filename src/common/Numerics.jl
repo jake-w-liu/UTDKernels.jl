@@ -174,6 +174,26 @@ function _cis_product(first::Real, second::Real, rest::Real...)
     end
 end
 
+function _propagation_phase(k::Real, s::Real)
+    k0, s0 = promote(float(_primal_value(k)), float(_primal_value(s)))
+    high = -k0 * s0
+    if k0 isa Union{Float16,Float32,Float64} && isfinite(high)
+        low = fma(-k0, s0, -high)
+        if !iszero(low)
+            # The two floating-point arguments sum to the full represented
+            # product. Reduce each before multiplying their unit phasors.
+            target = cis(high) * cis(low)
+            if !_number_contains_ad(k) && !_number_contains_ad(s)
+                return target
+            end
+            germ = _cis_product(-k, s)
+            centre = complex(_primal_value(real(germ)), _primal_value(imag(germ)))
+            return centre == target ? germ : germ * (target / centre)
+        end
+    end
+    return _cis_product(-k, s)
+end
+
 # Some supported AD packages compare only primal values in isequal. Wide
 # recovery must stabilize every requested nilpotent coefficient instead.
 function _scalar_isequal_all(a::Real,b::Real)

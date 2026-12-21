@@ -40,10 +40,24 @@ signed coordinate returned by `finite_edge_phase_coordinate` satisfies
 \Phi(s)=\Phi_0+t(s)^2.
 ```
 
-Near ``s_0``, the implementation uses a rationalized distance identity instead
-of subtracting two nearly equal phase values. Consequently, the coordinate and
-its derivative remain finite at endpoint crossing and invariant under a common
-translation of all axial coordinates.
+Subtracting ``\Phi_0`` from the sum of two rounded ranges can erase a
+small displacement from the stationary point. To see how to retain it,
+let ``x=s-s_0`` and project each leg onto its direction at ``s_0``. Call
+the projections ``p_j`` and the ranges ``R_j``. The transverse component
+of the stationary unit direction is ``c=(\rho_s+\rho_p)/\Phi_0`` for
+both legs. The projections sum to ``\Phi_0``, and Pythagoras gives
+
+```math
+R_j-p_j=x^2 B_j^2,\qquad B_j=\frac{c}{\sqrt{R_j+p_j}},\qquad
+t=x\sqrt{B_s^2+B_p^2}.
+```
+
+For a negative projection the solver uses
+``B_j=\sqrt{R_j-p_j}/|x|`` to avoid cancellation in the denominator.
+The derivative follows from
+``(R_j-p_j)'=x B_j^2(1+R_j(s_0)/R_j)``. This form also works for a
+nearly axial link, where the two signed range derivatives can round
+to opposite unit values.
 
 ## Local amplitude data
 
@@ -73,6 +87,14 @@ The evaluator uses closed moments
 J_n=\int_{t_a}^{t_b} t^n\exp(-i k t^2)\,d t,
 \qquad n=0,1,2.
 ```
+
+On either side of zero the constant term in the Fresnel primitive
+is the same at both endpoints. Subtracting the two tails directly
+retains the small difference. The solver evaluates the oscillatory
+carrier with the original ``k`` and ``t``. In normalized Fresnel
+coordinates it reduces the square in half turns before introducing
+``\pi``. For small phase changes a local quadrature gives the even
+moments and a sinc expression gives the odd moment.
 
 Reversing the endpoints changes the sign of the result. Equal endpoints return
 zero. As both scaled endpoints recede, the order-zero term approaches

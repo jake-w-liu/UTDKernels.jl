@@ -25,6 +25,27 @@ function UTDKernels._shadow_round_work_value(x::Dual{T,V,N}, bits::Int) where {T
     return Dual{T}(primal, seeds)
 end
 
+# For fixed geometry the axial derivative can be far smaller than
+# either directional cosine. Use the same factored slope at every AD order.
+function UTDKernels.finite_edge_phase(s::Dual{T}, geometry::UTDKernels.FiniteEdgeGeometry{V}) where {T,V<:AbstractFloat}
+    p = UTDKernels.finite_edge_phase(value(s), geometry)
+    dp = UTDKernels.finite_edge_phase_derivative(value(s), geometry)
+    return Dual{T}(p, dp * partials(s))
+end
+
+function UTDKernels.finite_edge_phase(s::AbstractArray{<:Dual}, geometry::UTDKernels.FiniteEdgeGeometry{V}) where {V<:AbstractFloat}
+    return map(x -> UTDKernels.finite_edge_phase(x, geometry), s)
+end
+
+# The derivative of C+iS is the integrand at the upper endpoint.
+# Differentiating erfcx instead would mix a small tail derivative into
+# a large phase derivative. Recursing on value(z) retains nested jets.
+function UTDKernels.finite_edge_fresnel_cs(z::Dual{T,V,N}) where {T,V,N}
+    c, s = UTDKernels.finite_edge_fresnel_cs(value(z))
+    e = UTDKernels._finite_edge_fresnel_phase(value(z))
+    return Dual{T}(c, real(e) * partials(z)), Dual{T}(s, imag(e) * partials(z))
+end
+
 # Differentiate F itself with the shared real derivative owner; its ordinary
 # primal uses the scalar value evaluator. Unsafe original germs recover before
 # derivative coefficients can underflow or overflow in native arithmetic.

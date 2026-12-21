@@ -164,10 +164,42 @@ function finite_edge_phase(s, geometry::FiniteEdgeGeometry)
     return value
 end
 
+# Interpolate from the nearer axial endpoint. If the coordinate
+# crosses zero, a compensated weighted sum keeps a small residual.
+@inline function _finite_edge_axis(g)
+    a, b, u, v = g.rho_s, g.rho_p, g.z_s, g.z_p
+    if _primal_value(a) > _primal_value(b) ||
+       (_primal_value(a) == _primal_value(b) && _primal_value(u) > _primal_value(v))
+        a, b, u, v = b, a, v, u
+    end
+    if signbit(_primal_value(u)) != signbit(_primal_value(v))
+        p = a*v
+        if isfinite(_primal_value(p)) && isfinite(_primal_value(b*u))
+            return (fma(b, u, p) + fma(a, v, -p)) / (a+b)
+        end
+        return (b/(a+b))*u + (a/(a+b))*v
+    end
+    return u + (a/(a+b)) * (v-u)
+end
+
+@inline function _finite_edge_slope(s, g, rs, rp)
+    u, v = (s-g.z_s)/rs, (s-g.z_p)/rp
+    if signbit(_primal_value(u)) == signbit(_primal_value(v)) ||
+       _primal_iszero(u) || _primal_iszero(v)
+        return u + v
+    end
+    # Opposite slopes can round to +1 and -1 even away from s0.
+    # With c=ρ_s/R_s and d=ρ_p/R_p, (u+v)(u-v)=(ud+vc)(ud-vc).
+    # The small factor ud+vc equals (s-s0)(ρ_s+ρ_p)/(R_s R_p).
+    c, d = g.rho_s/rs, g.rho_p/rp
+    x = s - _finite_edge_axis(g)
+    return ((x*c)/rp + (x*d)/rs) * ((u*d - v*c)/(u-v))
+end
+
 """Axial derivative `dΦ/ds` of the exact propagation phase."""
 function finite_edge_phase_derivative(s::Real, geometry::FiniteEdgeGeometry)
     rs, rp = finite_edge_distances(s, geometry)
-    value = (s - geometry.z_s) / rs + (s - geometry.z_p) / rp
+    value = _finite_edge_slope(s, geometry, rs, rp)
     return _finite_edge_checked(value, "finite-edge phase derivative")
 end
 
@@ -176,7 +208,7 @@ function finite_edge_phase_derivative(
     geometry::FiniteEdgeGeometry,
 )
     rs, rp = finite_edge_distances(s, geometry)
-    value = (s .- geometry.z_s) ./ rs .+ (s .- geometry.z_p) ./ rp
+    value = _finite_edge_slope.(s, Ref(geometry), rs, rp)
     all(_number_isfinite, value) ||
         throw(DomainError(s, "finite-edge phase derivatives are non-finite"))
     return value
@@ -220,7 +252,7 @@ function finite_edge_phase_data(geometry::FiniteEdgeGeometry{T}) where {T}
     _finite_edge_checked(dz, "finite-edge axial separation")
     q = dz / rho_sum
     c = hypot(one(T), q)
-    s0 = z_s + (rho_s / rho_sum) * dz
+    s0 = _finite_edge_axis(geometry)
     phi0 = rho_sum * c
     phi2 = (inv(rho_s) + inv(rho_p)) * c^(-3)
     phi3 = 3 * q * (rho_p^(-2) - rho_s^(-2)) * c^(-5)
@@ -269,36 +301,29 @@ function finite_edge_transform_data(
     return FiniteEdgeTransformData(alpha, beta, gamma, G0, G1, G2)
 end
 
-function _finite_edge_phase_increment_factor(
-    s::Real,
-    geometry::FiniteEdgeGeometry,
-    data::FiniteEdgePhaseData,
-)
-    x = s - data.s0
-    rs, rp = finite_edge_distances(s, geometry)
-    rs0, rp0 = finite_edge_distances(data.s0, geometry)
-    ys = data.s0 - geometry.z_s
-    yp = data.s0 - geometry.z_p
-    ds = rs + rs0
-    dp = rp + rp0
-    return inv(ds) - ys * (2ys + x) / (rs0 * ds^2) +
-           inv(dp) - yp * (2yp + x) / (rp0 * dp^2)
+# At the stationary point the two unit directions in the (ρ,z)
+# plane are (cosine, ±sine). Write p for the projection of one leg
+# onto its stationary direction. The transverse component is cosine*x
+# with x=s-s0. Thus r-p = x² B² and B=cosine/√(r+p).
+# For a leg pointing back past the normal use √(r-p)/|x| instead.
+# Both forms avoid subtracting nearly equal lengths, even at grazing.
+@inline function _finite_edge_leg_factor(r, p, x, cosine, near)
+    if _primal_value(p) < 0 || (!near && _primal_value(p) < _primal_value(r)/2)
+        return sqrt(r-p) / abs(x)
+    end
+    return cosine / sqrt(r+p)
 end
 
-function _finite_edge_phase_slope_factor(
-    s::Real,
-    geometry::FiniteEdgeGeometry,
-    data::FiniteEdgePhaseData,
-)
-    x = s - data.s0
+@inline function _finite_edge_factors(s, geometry, data, x, threshold)
+    near = abs(_primal_value(x)) <= threshold * _finite_edge_length_scale(geometry)
     rs, rp = finite_edge_distances(s, geometry)
-    rs0, rp0 = finite_edge_distances(data.s0, geometry)
-    ys = data.s0 - geometry.z_s
-    yp = data.s0 - geometry.z_p
-    ds = rs + rs0
-    dp = rp + rp0
-    return (rs0 - ys * (2ys + x) / ds) / (rs * rs0) +
-           (rp0 - yp * (2yp + x) / dp) / (rp * rp0)
+    cosine = inv(data.c)
+    sine = data.q * cosine
+    ps = cosine * geometry.rho_s + sine * (s-geometry.z_s)
+    pp = cosine * geometry.rho_p - sine * (s-geometry.z_p)
+    bs = _finite_edge_leg_factor(rs, ps, x, cosine, near)
+    bp = _finite_edge_leg_factor(rp, pp, x, cosine, near)
+    return bs, bp, rs, rp
 end
 
 @inline function _finite_edge_phase_coordinate(
@@ -308,21 +333,10 @@ end
     threshold_primal::Real,
 )
     x = s - data.s0
-    if abs(_primal_value(x)) <= threshold_primal * _finite_edge_length_scale(geometry)
-        _scalar_exact_zero(x) && return zero(x)
-        factor = _finite_edge_phase_increment_factor(s, geometry, data)
-        factor_primal = _primal_value(factor)
-        factor_primal > zero(factor_primal) || throw(DomainError(
-            (s, geometry),
-            "rationalized phase-increment factor must be positive away from s0",
-        ))
-        return x * sqrt(factor)
-    end
-
-    delta = finite_edge_phase(s, geometry) - data.phi0
-    delta_eval = _primal_value(delta) < zero(_primal_value(delta)) ? zero(delta) : delta
-    root = sqrt(delta_eval)
-    return _primal_value(x) < zero(_primal_value(x)) ? -root : root
+    _scalar_exact_zero(x) && return zero(x)
+    bs, bp, _, _ = _finite_edge_factors(s, geometry, data, x, threshold_primal)
+    # ps+pp=Φ₀. The signed coordinate remains smooth at x=0.
+    return x * hypot(bs, bp)
 end
 
 """
@@ -372,26 +386,16 @@ end
     data::FiniteEdgePhaseData,
 )
     x = s - data.s0
-    if abs(_primal_value(x)) <=
-       _FINITE_EDGE_CANCELLATION_THRESHOLD * _finite_edge_length_scale(geometry)
-        _scalar_exact_zero(x) && return sqrt(data.phi2 / 2)
-        factor = _finite_edge_phase_increment_factor(s, geometry, data)
-        factor_primal = _primal_value(factor)
-        factor_primal > zero(factor_primal) || throw(DomainError(
-            (s, geometry),
-            "rationalized phase-increment factor must be positive away from s0",
-        ))
-        slope = _finite_edge_phase_slope_factor(s, geometry, data)
-        return slope / (2 * sqrt(factor))
-    end
-    t = _finite_edge_phase_coordinate(
-        s,
-        geometry,
-        data,
-        _FINITE_EDGE_CANCELLATION_THRESHOLD,
+    _scalar_exact_zero(x) && return sqrt(data.phi2 / 2)
+    bs, bp, rs, rp = _finite_edge_factors(
+        s, geometry, data, x, _FINITE_EDGE_CANCELLATION_THRESHOLD,
     )
-    iszero(t) && throw(DomainError((s, geometry), "phase coordinate derivative is undefined"))
-    return finite_edge_phase_derivative(s, geometry) / (2 * t)
+    # Each leg has (r-p)' = x B² (1+r₀/r). No subtraction of two
+    # almost opposite directional cosines is needed for the slope.
+    b = hypot(bs, bp)
+    ds = bs * (bs/b) * (1 + data.c * geometry.rho_s / rs)
+    dp = bp * (bp/b) * (1 + data.c * geometry.rho_p / rp)
+    return (ds + dp) / 2
 end
 
 
@@ -400,6 +404,24 @@ function finite_edge_coordinate_derivative(s::Real, geometry::FiniteEdgeGeometry
     _finite_edge_validate_coordinate(s, "edge coordinate s")
     data = finite_edge_phase_data(geometry)
     return _finite_edge_coordinate_derivative(s, geometry, data)
+end
+
+# Reducing a rounded π*z²/2 in radians destroys the phase at large z.
+# Reduce each part of the exact square in half turns. Above 2^precision
+# every representable input is an even integer.
+@inline function _finite_edge_fresnel_phase(z::T) where {T<:Union{Float16,Float32,Float64}}
+    abs(z) >= ldexp(one(T), precision(T)) && return complex(one(T))
+    high = z * (z/2)
+    low = fma(z, z/2, -high)
+    return iszero(low) ? cispi(high) : cispi(high) * cispi(low)
+end
+
+@inline function _finite_edge_fresnel_phase(z::Real)
+    p = _primal_value(z)
+    _number_contains_ad(z) || return cispi(z * (z/2))
+    # Separate the carrier from all derivative orders, including at
+    # the exact integer turns of the primal.
+    return _finite_edge_fresnel_phase(p) * cis(_finite_edge_pi(z) * (z-p) * (z/2+p/2))
 end
 
 """
@@ -450,7 +472,7 @@ function finite_edge_fresnel_cs(z::Real)
         ))
     end
     prefactor = complex(one_value, one_value) / 2
-    value = prefactor * (one_value - _cis_product(pi_value / 2, az, az) * scaled)
+    value = prefactor * (one_value - _finite_edge_fresnel_phase(az) * scaled)
     _finite_edge_checked(value, "finite-edge Fresnel integral")
     return sign_value * real(value), sign_value * imag(value)
 end
@@ -466,13 +488,9 @@ end
 end
 
 @inline function _finite_edge_quadratic_cis(k::T, x::T) where {T<:Union{Float32,Float64}}
-    square = x*x
-    phase = k*square
-    if isfinite(phase) && abs(phase) > one(T)
-        # Keep the rounding residuals in both products. On a short interval
-        # the phase variation can be small despite a very large carrier.
-        residual = fma(k, fma(x, x, -square), fma(k, square, -phase))
-        return cis(phase) * cis(residual)
+    if abs(k*x*x) > one(T)
+        carrier = _cis_large_binary_product((k,x,x), T)
+        carrier === nothing || return carrier
     end
     return _cis_product(k, x, x)
 end
@@ -504,6 +522,11 @@ function _finite_edge_local_moments(a, b, k, a_scaled, width_scaled)
     return (width * J0) * phase, (width * J1) * phase, (width * J2) * phase
 end
 
+@inline function _finite_edge_fresnel_tail(scaled, carrier)
+    x = scaled / sqrt(2 * one(scaled))
+    return carrier * _faddeeva_erfcx(complex(x, x))
+end
+
 """
     finite_edge_fresnel_moments(t_a, t_b, k) -> (J0, J1, J2)
 
@@ -529,15 +552,19 @@ function finite_edge_fresnel_moments(t_a::Real, t_b::Real, k::Real)
         foreach(value -> _finite_edge_checked(value, "finite-edge Fresnel moment"), moments)
         return moments
     end
-    pi_value = _finite_edge_pi(k)
-    scale = root_k * sqrt(2 / pi_value)
-    u_a = scale * t_a
-    u_b = scale * t_b
-    C_a, S_a = finite_edge_fresnel_cs(u_a)
-    C_b, S_b = finite_edge_fresnel_cs(u_b)
-    J0 = (((C_b - C_a) - im * (S_b - S_a)) * sqrt(pi_value / 2)) / root_k
-    e_a = exp(-im * k * t_a^2)
-    e_b = exp(-im * k * t_b^2)
+    # For t ≥ 0 the integral from t to ∞ is
+    # B exp(-ik t²) erfcx(exp(iπ/4) √k t), B=(1-i)√(π/2)/(2√k).
+    # Subtract the two tails directly on the same side of zero. Use
+    # the original k and t for every carrier, including J1 and J2.
+    e_a = _finite_edge_quadratic_cis(-k, t_a)
+    e_b = _finite_edge_quadratic_cis(-k, t_b)
+    neg_a = _primal_value(t_a) < 0
+    neg_b = _primal_value(t_b) < 0
+    tail_a = _finite_edge_fresnel_tail(neg_a ? -a_scaled : a_scaled, e_a)
+    tail_b = _finite_edge_fresnel_tail(neg_b ? -b_scaled : b_scaled, e_b)
+    base = sqrt(_finite_edge_pi(k) / 2) / (2 * root_k)
+    diff = neg_b ? tail_b-tail_a : neg_a ? 2-tail_a-tail_b : tail_a-tail_b
+    J0 = complex(base, -base) * diff
     J1 = (e_a - e_b) / (2im * k)
     J2 = (J0 - t_b * e_b + t_a * e_a) / (2im * k)
     _finite_edge_checked(J0, "finite-edge Fresnel moment J0")
@@ -588,7 +615,7 @@ function finite_edge_epm(
     @inbounds for n in 0:order
         acc += coefficients[n + 1] * moments[n + 1]
     end
-    result = exp(-im * k * data.phi0) * acc
+    result = _propagation_phase(k, data.phi0) * acc
     return _finite_edge_checked(result, "finite-edge EPM value")
 end
 
@@ -607,7 +634,7 @@ function finite_edge_stationary_phase(
         throw(ArgumentError("stationary finite-edge amplitude A0 must be finite"))
     data = finite_edge_phase_data(geometry)
     pi_value = _finite_edge_pi(k)
-    result = A0 * exp(-im * k * data.phi0 - im * pi_value / 4) *
+    result = A0 * _propagation_phase(k, data.phi0) * cis(-pi_value / 4) *
              sqrt(2 * pi_value / (k * data.phi2))
     return _finite_edge_checked(result, "finite-edge stationary-phase value")
 end
@@ -635,7 +662,7 @@ function finite_edge_endpoint_derivative(
         _FINITE_EDGE_CANCELLATION_THRESHOLD,
     )
     polynomial = transformed.G0 + transformed.G1 * t + transformed.G2 * t^2
-    result = exp(-im * k * data.phi0) * polynomial * exp(-im * k * t^2) *
+    result = _propagation_phase(k, data.phi0) * polynomial * _finite_edge_quadratic_cis(-k, t) *
              _finite_edge_coordinate_derivative(endpoint, geometry, data)
     return _finite_edge_checked(result, "finite-edge endpoint derivative")
 end
@@ -721,17 +748,19 @@ function finite_edge_parameter_derivative(
     M = zero(coefficients[1] * moments[1])
     dM = zero(transformed_derivatives[1] * moments[1])
     endpoint_sum = zero(M * upper_coordinate_derivative)
+    e_a = _finite_edge_quadratic_cis(-k, t_a)
+    e_b = _finite_edge_quadratic_cis(-k, t_b)
     @inbounds for n in 0:order
         coefficient = coefficients[n + 1]
         M += coefficient * moments[n + 1]
         dM += transformed_derivatives[n + 1] * moments[n + 1]
         endpoint_sum += coefficient * (
-            t_b^n * exp(-im * k * t_b^2) * upper_coordinate_derivative -
-            t_a^n * exp(-im * k * t_a^2) * lower_coordinate_derivative
+            t_b^n * e_b * upper_coordinate_derivative -
+            t_a^n * e_a * lower_coordinate_derivative
         )
     end
 
-    result = exp(-im * k * data.phi0) *
+    result = _propagation_phase(k, data.phi0) *
              (dM - im * k * phase0_derivative * M + endpoint_sum)
     return _finite_edge_checked(result, "finite-edge parameter derivative")
 end
