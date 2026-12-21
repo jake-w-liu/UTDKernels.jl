@@ -44,11 +44,11 @@ Subtracting ``\Phi_0`` from the sum of two rounded ranges can erase a
 small displacement from the stationary point. To see how to retain it,
 let ``x=s-s_0`` and project each leg onto its direction at ``s_0``. Call
 the projections ``p_j`` and the ranges ``R_j``. The transverse component
-of the stationary unit direction is ``c=(\rho_s+\rho_p)/\Phi_0`` for
+of the stationary unit direction is ``\eta=(\rho_s+\rho_p)/\Phi_0`` for
 both legs. The projections sum to ``\Phi_0``, and Pythagoras gives
 
 ```math
-R_j-p_j=x^2 B_j^2,\qquad B_j=\frac{c}{\sqrt{R_j+p_j}},\qquad
+R_j-p_j=x^2 B_j^2,\qquad B_j=\frac{\eta}{\sqrt{R_j+p_j}},\qquad
 t=x\sqrt{B_s^2+B_p^2}.
 ```
 
@@ -88,17 +88,19 @@ J_n=\int_{t_a}^{t_b} t^n\exp(-i k t^2)\,d t,
 \qquad n=0,1,2.
 ```
 
-On either side of zero the constant term in the Fresnel primitive
-is the same at both endpoints. Subtracting the two tails directly
+When both endpoints lie on the same side of zero, the constant in
+the Fresnel primitive cancels. Subtracting the two tails directly
 retains the small difference. The solver evaluates the oscillatory
 carrier with the original ``k`` and ``t``. In normalized Fresnel
 coordinates it reduces the square in half turns before introducing
-``\pi``. For small phase changes a local quadrature gives the even
-moments and a sinc expression gives the odd moment.
+``\pi``. For small phase changes the solver integrates over the short interval
+directly. The signed width matters here. Two distinct physical endpoints
+can round to the same `t`, so `finite_edge_epm` also uses the physical
+length and a divided difference of the two ranges.
 
 Reversing the endpoints changes the sign of the result. Equal endpoints return
-zero. As both scaled endpoints recede, the order-zero term approaches
-`finite_edge_stationary_phase`.
+zero. As ``\sqrt{k}\,t_a\to -\infty`` and ``\sqrt{k}\,t_b\to +\infty``,
+the order-zero term approaches `finite_edge_stationary_phase`.
 
 ## Endpoint and scene derivatives
 
@@ -113,11 +115,19 @@ its finite stationary limit. The complete evaluator is ForwardDiff-compatible,
 so a caller can differentiate source/observer geometry while rebuilding local
 amplitude data from the same differentiable parameters.
 
+A common translation of the axial coordinates leaves the integral unchanged.
+The solver forms endpoint displacements from the original coordinates to
+preserve this symmetry. The carrier uses the represented stationary distance
+``\Phi_0``. If its rounding error times ``k`` is significant, supply the
+geometry in higher precision before computing the stationary data.
+
 When derivatives of the transformed amplitude, stationary phase, and endpoint
 coordinates are already available, `finite_edge_parameter_derivative`
 assembles the same derivative without differentiating through the evaluator.
-This interface keeps geometry-specific differentiation outside the canonical
-moment kernel.
+For a short segment near grazing, both endpoint derivatives can round to
+the same value even though their difference determines the response.
+Differentiate `finite_edge_epm` directly for such motions, or compute and
+supply the endpoint derivatives in higher precision.
 
 ## Scope and routing
 

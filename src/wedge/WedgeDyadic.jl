@@ -152,7 +152,7 @@ function pec_wedge_apply_sh(
         end
     end
 
-    A = spreading_factor(s, sp)
+    A = spreading_factor(s_eval, sp_eval)
     factor = A * phase_factor * exp(imag_k * s_eval)
     _number_isfinite(factor) || throw(DomainError(
         (k, s, sp),

@@ -28,6 +28,15 @@ function reference(x::T,a::T,b::T,c::T) where {T<:AbstractFloat}
     end
 end
 
+@testset "Zero seed lanes preserve the exponent type" begin
+    for T in (Float32, Float64)
+        x = ForwardDiff.Dual{Inner}(T(0.25), zero(T), T(2))
+        bounds = @inferred UTDKernels._scalar_leaf_range(x)
+        @test bounds === (T(-2), one(T))
+        @test UTDKernels._scalar_leaf_range(zero(x)) === (T(Inf), T(-Inf))
+    end
+end
+
 @testset "sinc range recovery retains original factors and primal bits" begin
     for T in (Float32,Float64)
         tiny,largest=nextfloat(zero(T)),floatmax(T)

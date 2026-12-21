@@ -91,7 +91,11 @@ function _scalar_leaf_range(x::Real)
         return low,high
     end
     magnitude=abs(float(x))
-    return iszero(magnitude) ? (Inf,-Inf) : (log2(magnitude),log2(magnitude))
+    # Keep zero and nonzero leaves in the same exponent type, including
+    # zero lanes in a Float32 seed.
+    iszero(magnitude) && return (oftype(magnitude,Inf), oftype(magnitude,-Inf))
+    level = log2(magnitude)
+    return level, level
 end
 
 # For a finite binary product, fma recovers the part lost to rounding. A

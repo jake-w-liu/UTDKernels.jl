@@ -530,7 +530,7 @@ version = "0.11.3"
 deps = ["FastGaussQuadrature", "LinearAlgebra", "QuadGK", "SpecialFunctions"]
 path = ".."
 uuid = "970fd46b-db34-494d-92d6-28101d6e9662"
-version = "0.5.22"
+version = "0.5.23"
 weakdeps = ["ForwardDiff"]
 
     [deps.UTDKernels.extensions]

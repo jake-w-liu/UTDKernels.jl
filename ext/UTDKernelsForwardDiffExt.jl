@@ -37,6 +37,108 @@ function UTDKernels.finite_edge_phase(s::AbstractArray{<:Dual}, geometry::UTDKer
     return map(x -> UTDKernels.finite_edge_phase(x, geometry), s)
 end
 
+# A variation rotates the unit direction (c,u) by (c dζ-u dρ)/R.
+# Differentiate the pair together. A quotient rule can round either
+# nearly axial or nearly radial curvature to zero.
+function UTDKernels._finite_edge_direction(rho, dz, r::Dual)
+    a, z, R = promote(rho, dz, r)
+    c, u = UTDKernels._finite_edge_direction(value(a), value(z), value(R))
+    turn = c * partials(z) - u * partials(a)
+    return typeof(R)(c, (-u/value(R))*turn), typeof(R)(u, (c/value(R))*turn)
+end
+
+# Use the same direction derivatives for the two ranges and for Φ₀.
+# In each call the axial difference carries any active geometry tag.
+function UTDKernels._finite_edge_range(rho, dz::Dual)
+    a, z = promote(rho, dz)
+    r = UTDKernels._finite_edge_range(value(a), value(z))
+    c, u = UTDKernels._finite_edge_direction(value(a), value(z), r)
+    return typeof(z)(r, c*partials(a) + u*partials(z))
+end
+
+# The derivative of (s-z)/R is ρ²/R³. This positive expression
+# avoids subtracting nearly equal terms when both rays are axial.
+function UTDKernels._finite_edge_slope(s::Dual{T}, g::UTDKernels.FiniteEdgeGeometry{V}, rs, rp) where {T,V<:AbstractFloat}
+    r, p = value(rs), value(rp)
+    slope = UTDKernels._finite_edge_slope(value(s), g, r, p)
+    c, _ = UTDKernels._finite_edge_direction(g.rho_s, value(s)-g.z_s, r)
+    d, _ = UTDKernels._finite_edge_direction(g.rho_p, value(s)-g.z_p, p)
+    curvature = c^2/r + d^2/p
+    return Dual{T}(slope, curvature * partials(s))
+end
+
+# For moving geometry, remove the same outer tag from every coordinate.
+@inline function _edge_arguments(s, g)
+    t, a, b, u, v = promote(s, g.rho_s, g.rho_p, g.z_s, g.z_p)
+    geom = UTDKernels.FiniteEdgeGeometry(value(a), value(b), value(u), value(v))
+    return t, geom, partials(a), partials(b), partials(u), partials(v)
+end
+
+function UTDKernels.finite_edge_phase(s::Real, geom::UTDKernels.FiniteEdgeGeometry{<:Dual})
+    t, g, da, db, du, dv = _edge_arguments(s, geom)
+    z = value(t)
+    r, p = UTDKernels.finite_edge_distances(z, g)
+    slope = UTDKernels._finite_edge_slope(z, g, r, p)
+    c, u = UTDKernels._finite_edge_direction(g.rho_s, z-g.z_s, r)
+    d, v = UTDKernels._finite_edge_direction(g.rho_p, z-g.z_p, p)
+    # Keep a one-leg motion separate. Otherwise the short leg's
+    # curvature can erase the long leg's mixed derivative in a Hessian.
+    # Remove any common translation before adding the two directions.
+    function axial(i)
+        ds = partials(t)[i] - du[i]
+        dp = partials(t)[i] - dv[i]
+        UTDKernels._scalar_exact_zero(ds) && return v*dp
+        UTDKernels._scalar_exact_zero(dp) && return u*ds
+        return abs(UTDKernels._primal_value(u)) >= abs(UTDKernels._primal_value(v)) ?
+            slope*ds + v*(du[i]-dv[i]) : slope*dp + u*(dv[i]-du[i])
+    end
+    seeds = _shadow_output_partials(z, ntuple(axial, Val(length(du)))) + c*da + d*db
+    phase = z isa Dual ? UTDKernels.finite_edge_phase(z, g) : r+p
+    return UTDKernels._finite_edge_checked(typeof(t)(phase, seeds), "finite-edge phase")
+end
+
+function UTDKernels.finite_edge_phase(s::AbstractArray{<:Real}, g::UTDKernels.FiniteEdgeGeometry{<:Dual})
+    return map(x -> UTDKernels.finite_edge_phase(x,g), s)
+end
+
+function UTDKernels._finite_edge_slope(s::Real, geom::UTDKernels.FiniteEdgeGeometry{<:Dual}, rs, rp)
+    t, g, da, db, du, dv = _edge_arguments(s, geom)
+    r, p = value(rs), value(rp)
+    slope = UTDKernels._finite_edge_slope(value(t), g, r, p)
+    # Differentiate each directional cosine before summing the legs.
+    function leg(a, u, R, dr, dz)
+        c, v = UTDKernels._finite_edge_direction(a, value(t)-u, R)
+        return (c/R) * (c*(partials(t)-dz) - v*dr)
+    end
+    return typeof(t)(slope, leg(g.rho_s,g.z_s,r,da,du) + leg(g.rho_p,g.z_p,p,db,dv))
+end
+
+function UTDKernels._finite_edge_phase_coordinate(
+    s::Real, geom::UTDKernels.FiniteEdgeGeometry{<:Dual},
+    data::UTDKernels.FiniteEdgePhaseData, threshold::Real,
+)
+    t, g, da, db, du, dv = _edge_arguments(s, geom)
+    z = value(t)
+    d = UTDKernels.finite_edge_phase_data(g)
+    x = UTDKernels._finite_edge_offset(z, g)
+    if UTDKernels._finite_edge_local_offset(x, g, d)
+        offset = UTDKernels._finite_edge_offset(s, geom)
+        return first(UTDKernels._finite_edge_local_map(offset, geom, data))
+    end
+    bs, bp, rs, rp = UTDKernels._finite_edge_factors(z, g, d, x, threshold)
+    B = hypot(bs, bp)
+    # Divide d(Φ-Φ₀) by 2t analytically. Both directional differences
+    # contain x, so the result stays finite even at the stationary point.
+    function leg(a, u, R, b, q, dr, dz)
+        R0 = d.c*a
+        axial = b*(b/B)*(1+R0/R)
+        radial = ((z-u)+q*a)/(R+R0) / (R*B) / d.c
+        return axial*(partials(t)-dz) - radial*dr
+    end
+    seeds = leg(g.rho_s,g.z_s,rs,bs,d.q,da,du) + leg(g.rho_p,g.z_p,rp,bp,-d.q,db,dv)
+    return typeof(t)(x*B, seeds/2)
+end
+
 # The derivative of C+iS is the integrand at the upper endpoint.
 # Differentiating erfcx instead would mix a small tail derivative into
 # a large phase derivative. Recursing on value(z) retains nested jets.
@@ -44,6 +146,53 @@ function UTDKernels.finite_edge_fresnel_cs(z::Dual{T,V,N}) where {T,V,N}
     c, s = UTDKernels.finite_edge_fresnel_cs(value(z))
     e = UTDKernels._finite_edge_fresnel_phase(value(z))
     return Dual{T}(c, real(e) * partials(z)), Dual{T}(s, imag(e) * partials(z))
+end
+
+# Move each endpoint separately. Differentiating the integration-by-parts
+# formula for J₂ subtracts two unit terms near a stationary endpoint.
+@inline function _edge_endpoint_increment(t::Dual, k)
+    x = UTDKernels._primal_value(t)
+    dt = t - x
+    UTDKernels._scalar_exact_zero(dt) && return ntuple(_ -> complex(zero(t)), 3)
+    if UTDKernels._shadow_ad_depth(t) == 1
+        term = dt * UTDKernels._finite_edge_quadratic_cis(-UTDKernels._primal_value(k), x)
+        return term, term*x, term*x*x
+    end
+    # A nested displacement has zero primal width. The local quadrature
+    # integrates its polynomial in the differential, including mixed k jets.
+    return UTDKernels._finite_edge_local_moments(x, t, k)
+end
+
+_edge_fixed_moments(x, y, k::Real) = UTDKernels._finite_edge_ordered_moments(x, y, k)
+
+function _edge_fixed_moments(x, y, k::Dual{T}) where {T}
+    w = value(k)
+    lift(z, slope) = complex(Dual{T}(real(z), real(slope) * partials(k)),
+                             Dual{T}(imag(z), imag(slope) * partials(k)))
+    if all(UTDKernels._scalar_exact_zero, partials(k))
+        return map(z -> lift(z, zero(z)), _edge_fixed_moments(x, y, w))
+    end
+    if sqrt(UTDKernels._primal_value(w)) * max(abs(x), abs(y)) <= 1
+        # Here a recurrence would divide a cancellation by a small k.
+        return UTDKernels._finite_edge_local_moments(x, y, k)
+    end
+    # ∂k Jn = -i J(n+2). In the recurrence write Eb-Ea=-2ik J1
+    # and factor y^n-x^n to retain short and near-symmetric intervals.
+    j0, j1, j2 = _edge_fixed_moments(x, y, w)
+    eb = UTDKernels._finite_edge_quadratic_cis(-w, y)
+    h2 = (y-x) * (y/2 + x/2)
+    h3 = (y-x) * (x*x + x*y + y*y)
+    d1 = (h2*eb - j1)/w - im*x*x*j1
+    d2 = ((h3*eb - 3j2)/2)/w - im*x*x*x*j1
+    return lift(j0, -im*j2), lift(j1, d1), lift(j2, d2)
+end
+
+function UTDKernels._finite_edge_ordered_moments(a::D, b::D, k::D) where {D<:Dual}
+    x, y = UTDKernels._primal_value(a), UTDKernels._primal_value(b)
+    da = _edge_endpoint_increment(a, k)
+    db = _edge_endpoint_increment(b, k)
+    fixed = _edge_fixed_moments(x, y, k)
+    return ntuple(n -> fixed[n] + (db[n] - da[n]), Val(3))
 end
 
 # Differentiate F itself with the shared real derivative owner; its ordinary
