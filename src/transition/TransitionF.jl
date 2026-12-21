@@ -100,45 +100,96 @@ F_utd(x::Number) = _F_utd_erfcx(x)
 
 include("RealTransitionCoefficients.jl")
 
-# F(r²)/r is analytic at zero. Use the same scaled function for the
-# transition and for the finite product with a cotangent pole.
-@inline function _real_transition_ratio(r)
-    u = 2r - 1
-    return complex(evalpoly(u, _UTD_ROOT_RE), evalpoly(u, _UTD_ROOT_IM))
+# Evaluate the even and odd powers independently. This halves the depth
+# of each multiply-add chain without changing the interpolation nodes.
+@inline function _real_transition_poly(u, coefficients::NTuple{N,Float64}) where N
+    even = ntuple(j -> coefficients[2j-1], Val((N+1) ÷ 2))
+    odd = ntuple(j -> coefficients[2j], Val(N ÷ 2))
+    u2 = u*u
+    return muladd(u, evalpoly(u2, odd), evalpoly(u2, even))
 end
 
-# Restrict this real-axis specialization to ordinary machine floats. Dual
-# numbers and complex continuations keep the analytic methods. Promote before
-# taking the square root, preserving the existing ComplexF64 output contract.
-function F_utd(x::Union{Float32,Float64})
-    isfinite(x) && x > 0 || return _F_utd_erfcx(x)
-    v = Float64(x)
+# F(r²)/r is analytic at zero. Use the same scaled function for the
+# transition and for the finite product with a cotangent pole.
+@inline function _real_transition_ratio(r, small=r <= 0x1p-6)
+    if small
+        # H(r) = F(r²)/r obeys H' = 2irH - 2i. Its degree-eight
+        # series has a remainder below 2e-18 for 0 ≤ r ≤ 1/64.
+        a = 1.2533141373155003  # sqrt(π/2) rounded once to Float64
+        x = r*r
+        y = x*x
+        c = muladd(y, muladd(y, a/24, -a/2), a)
+        s = x*muladd(y, -a/6, a)
+        return complex(muladd(r*x, muladd(y, -16/105, 4/3), c-s),
+                       muladd(r, muladd(y, 8/15, -2.0), c+s))
+    end
+    u = 2r - 1
+    return complex(_real_transition_poly(u, _UTD_ROOT_RE),
+                   _real_transition_poly(u, _UTD_ROOT_IM))
+end
+
+# The endpoints also identify homogeneous blocks in F_utd!. Keep the
+# intervals half-open in exactly the same way for both entry points.
+@inline function _real_transition_interval(v)
+    v >= 0x1p28 && return :leading
+    v >= 0x1p10 && return :moments
+    v <= 0x1p-12 && return :series
+    v <= 1 && return :root
+    v < 4 && return :near
+    v < 16 && return :middle
+    return :far
+end
+
+@inline function _positive_transition(v, interval)
     # For u=t², the Gaussian representation averages 1/(1-iu/x).
     # The errors in (1, 1/(2x)) are at most E[u²]/x² = 3/(4x²)
     # and E[u³]/x³ = 15/(8x³). From 2^28 they are below half an
     # ulp of each leading term. Divide once, even for subnormal tails.
-    v >= 0x1p28 && return complex(1.0, 0.5/v)
-    root = sqrt(v)
-    if v <= 1
+    interval === :leading && return complex(1.0, 0.5/v)
+    if interval === :moments
+        # Integrate the geometric series through degree seven. The next
+        # Gaussian moment bounds each component's remainder independently.
+        h = 0.5/v
+        y = -h*h
+        return complex(evalpoly(y, (1.0, 3.0, 105.0, 10395.0)),
+                       h*evalpoly(y, (1.0, 15.0, 945.0, 135135.0)))
+    end
+    # v is already positive. Making that fact explicit removes the
+    # negative-root exception path in the vectorized loop.
+    root = sqrt(abs(v))
+    if interval === :series || interval === :root
         # F(t²)/t is regular even at t=0. Factoring out t preserves the
         # small transition throughout the subnormal input range.
-        return root * _real_transition_ratio(root)
+        return root * _real_transition_ratio(root, interval === :series)
     end
 
     # On the reciprocal axis t=1/√x, interpolate (Re F - 1)/t⁴ and
     # Im F/t² separately. The limits at t=0 are -3/4 and 1/2. Restoring
     # the inverse powers after evaluation preserves the imaginary tail.
     t = inv(root)
-    if v < 4
+    if interval === :near
         u = 4t - 3
-        r, i = evalpoly(u, _UTD_NEAR_RE), evalpoly(u, _UTD_NEAR_IM)
-    elseif v < 16
+        r = _real_transition_poly(u, _UTD_NEAR_RE)
+        i = _real_transition_poly(u, _UTD_NEAR_IM)
+    elseif interval === :middle
         u = 8t - 3
-        r, i = evalpoly(u, _UTD_MID_RE), evalpoly(u, _UTD_MID_IM)
+        r = _real_transition_poly(u, _UTD_MID_RE)
+        i = _real_transition_poly(u, _UTD_MID_IM)
     else
         u = 8t - 1
-        r, i = evalpoly(u, _UTD_FAR_RE), evalpoly(u, _UTD_FAR_IM)
+        r = _real_transition_poly(u, _UTD_FAR_RE)
+        i = _real_transition_poly(u, _UTD_FAR_IM)
     end
     y = inv(v)
     return complex(muladd(y*y, r, 1.0), y*i)
 end
+
+# Promote before taking the square root. Other numeric types keep the
+# analytic continuation and the derivative rules of their own methods.
+function F_utd(x::Union{Float32,Float64})
+    isfinite(x) && x > 0 || return _F_utd_erfcx(x)
+    v = Float64(x)
+    return _positive_transition(v, _real_transition_interval(v))
+end
+
+include("RealTransitionBatch.jl")

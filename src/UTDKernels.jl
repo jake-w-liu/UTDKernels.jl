@@ -61,7 +61,7 @@ export PhasorConvention, EXP_IWT
 export Wedge, wedge_n, wedge_nu
 export RayAngles, Distances, effective_L
 export wrap_angle
-export F_utd, F_utd_prime, F_utd_minus_one
+export F_utd, F_utd!, F_utd_prime, F_utd_minus_one
 export F_utd_second, is_passive_transition_argument, passive_wavenumber
 export PassiveSheetError
 export bivariate_fresnel_transition, bivariate_mechanism_weights

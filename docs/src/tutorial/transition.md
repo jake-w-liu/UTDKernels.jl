@@ -131,10 +131,26 @@ Combining Steps 5 and 6:
 This identity is exact for all complex ``x`` on the principal branch.
 
 For finite positive `Float32` and `Float64` arguments, `F_utd` evaluates scaled
-polynomials in double precision. On ``0 \leq x \leq 1``, the polynomial
-approximates ``F(t^2)/t`` for ``t=\sqrt x``. Multiplication by ``t`` restores
-the exact zero at the origin. For larger inputs set ``t=1/\sqrt x`` and
-interpolate the two bounded functions
+polynomials in double precision. For ``0 < x \leq 1``, set ``r=\sqrt x``
+and evaluate ``H(r)=F(r^2)/r``. This function is regular at zero, so the
+same evaluator also gives the finite limit of the product with a cotangent
+pole. Differentiation gives ``H'=2irH-2i``. The coefficients of
+``H(r)=\sum_m c_m r^m`` therefore satisfy
+
+```math
+c_0=(1+i)\sqrt{\pi/2}, \qquad c_1=-2i,\qquad
+c_{m+1}=\frac{2i}{m+1}c_{m-1}\quad (m\ge 1).
+```
+
+For ``r\le 1/64`` the first two omitted terms after degree eight have
+magnitudes ``(32/945)r^9`` and ``(\sqrt{\pi}/120)r^{10}``.
+In each parity the ratio of successive terms is at most ``2r^2/11``.
+Summing the two geometric bounds gives an absolute truncation error below
+``2\times10^{-18}`` in ``H``. For ``1/64<r\le 1`` the evaluator
+interpolates ``H``. It multiplies the result by ``r`` to recover ``F``.
+
+For ``1 < x < 2^{10}`` set ``t=1/\sqrt x`` and interpolate
+the two bounded functions
 
 ```math
 x^2(\operatorname{Re} F(x)-1),\qquad x\,\operatorname{Im}F(x).
@@ -144,15 +160,45 @@ Their limits are ``-3/4`` and ``1/2``. This keeps the imaginary tail
 when the real part rounds to one. The three reciprocal intervals meet at
 ``x=4`` and ``x=16``. The generator in `tools/real_transition_coefficients.jl`
 uses Chebyshev nodes and the independent high-precision test evaluator.
+Evaluating the even and odd powers separately lets the two Horner
+recurrences run concurrently.
 
-For ``x\ge 2^{28}`` the leading terms ``1+i/(2x)`` suffice. With
+For ``x\ge 2^{10}`` use Gaussian moments. With
 ``u=t^2`` and Gaussian weight ``e^{-t^2}/\sqrt{\pi}``, the integrand
 ``(1-iu/x)^{-1}`` has real and imaginary parts
-``1/(1+(u/x)^2)`` and ``(u/x)/(1+(u/x)^2)``. The errors in the two
-leading terms are bounded by ``3/(4x^2)`` and ``15/(8x^3)``, respectively,
+``1/(1+(u/x)^2)`` and ``(u/x)/(1+(u/x)^2)``. Expand each denominator
+by finite geometric division and use ``\mathbb{E}[u^m]=(2m-1)!!/2^m``.
+With ``h=1/(2x)``, retaining powers through ``h^7`` gives
+
+```math
+F(x) = 1-3h^2+105h^4-10395h^6
+     + ih(1-15h^2+945h^4-135135h^6) + R.
+```
+
+The exact remainder retains the denominator ``1+(u/x)^2\ge 1``,
+so ``|\operatorname{Re}R|\le 15!!\,h^8`` and
+``|\operatorname{Im}R|\le 17!!\,h^9``. For ``x\ge 2^{28}``
+the leading terms ``1+i/(2x)`` suffice. Their errors are bounded by ``3/(4x^2)`` and ``15/(8x^3)``, respectively,
 from the second and third moments of ``u``. The implementation evaluates
 `0.5/x` directly to retain subnormal imaginary parts.
 Other real types require complex `erfcx` support.
+
+### Evaluating arrays
+
+For a sweep over real arguments, reuse a complex output array.
+
+```julia
+x = exp10.(range(-20, 8, length=897))
+values = similar(x, ComplexF64)
+F_utd!(values, x)
+```
+
+For dense arrays the evaluator checks a block of inputs at a time. If
+both endpoints of the block's value range lie in the same positive
+interval, one loop evaluates that polynomial for the whole block. This
+allows vectorization without sorting or copying the inputs. A block that
+crosses an interval boundary follows the scalar path. For a short or
+randomly ordered vector, `map!(F_utd, values, x)` avoids the interval check.
 
 ## Step-by-step derivation: erfc to erfcx
 
