@@ -766,6 +766,74 @@ end
 isdefined(@__MODULE__, :passive_wedge_oracle) ||
     include("support/passive_transition_oracle.jl")
 
+@testset "Float32 azimuths preserve the represented opening and pair symmetry" begin
+    w = Wedge(1.5f0 * Float32(π))
+    x, y = 0.875f0, 0.125f0
+    for k in (2f0^-12, (1f0-0.25f0im)*2f0^-12)
+        pair = pec_wedge_DsDh(w, RayAngles(x,y), k, 1f0)
+        ref = passive_wedge_oracle(big(π)*wedge_n(w), x, y, k, 1f0)
+        @test pair[1] ≈ ref[1] rtol=1e-12
+        @test pair[2] ≈ ref[2] rtol=1e-13
+        @test iszero(first(pec_wedge_DsDh(w, RayAngles(x,0f0), k, 1f0)))
+        @test iszero(first(pec_wedge_DsDh(w, RayAngles(0f0,y), k, 1f0)))
+        @test pair == pec_wedge_DsDh(w, RayAngles(x,y), k, 1f0, 1f0, 1f0)
+    end
+    # The fourth image crosses a = 1/4 between represented azimuths.
+    # A single native-width term here would dominate the soft difference.
+    p, q = 2.418663f0, 0.00019538088f0
+    for y in (prevfloat(q), q, nextfloat(q))
+        ds, dh = pec_wedge_DsDh(w, RayAngles(p,y), 1f0, 1f0)
+        ref = passive_wedge_oracle(big(π)*wedge_n(w), p, y, 1f0, 1f0)
+        @test ds ≈ ref[1] rtol=0 atol=64eps(Float64)
+        @test dh ≈ ref[2] rtol=0 atol=64eps(Float64)
+    end
+end
+
+# Differentiate the unreduced cotangent and the distance independently.
+# At a pole offset of one ulp these two products can each exceed 10^15.
+function _isolated_pair_reference(beta, alpha, k, L)
+    setprecision(BigFloat, 384) do
+        p, b, a = big(π), BigFloat(beta), BigFloat(alpha)
+        scale = Complex{BigFloat}(k) * BigFloat(L)
+        g = gb = ga = zero(scale)
+        for s in (-1, 1)
+            N = round(Int, (b + s*p)/(2a))
+            ψ, u = p*(p+s*b)/(2a), 2a*N-b
+            f, _, fp, _ = passive_transition_oracle(2scale*cos(u/2)^2; digits=100)
+            g += cot(ψ)*f
+            v = cot(ψ)*fp*scale*sin(u)
+            gb += -s*p*f/(2a*sin(ψ)^2) + v
+            ga += ψ*f/(a*sin(ψ)^2) - 2N*v
+        end
+        return g, gb, ga
+    end
+end
+
+@testset "Isolated image poles, passive media and small transition scales" begin
+    for a in (0.7π, 1.5π), center in (Float64(π), 2a-π), side in (-1,1)
+        b = nextfloat(center, side)
+        k = side == 1 ? 1.0-0.25im : 1.0
+        w = Wedge(a)
+        g, gb, ga = _isolated_pair_reference(b, a, k, 1.0)
+        @test two_term_kernel(b,w,k,1.0) ≈ g rtol=1e-13
+        @test ForwardDiff.derivative(t->two_term_kernel(t,w,k,1.0),b) ≈ gb rtol=1e-13
+        @test ForwardDiff.derivative(t->two_term_kernel(b,Wedge(t),k,1.0),a) ≈ ga rtol=1e-13
+        if k isa Real
+            @test two_term_kernel_derivative(b,w,k,1.0) ≈ gb rtol=1e-13
+        end
+    end
+    b, w = 0.4, Wedge(1.5π)
+    for (k,L) in ((1e-150,1e-173), (1f-22,1f-23))
+        g, gb, _ = _isolated_pair_reference(b, w.alpha, k, L)
+        @test two_term_kernel(b,w,k,L) ≈ g rtol=1e-13
+        @test two_term_kernel_derivative(b,w,k,L) ≈ gb rtol=1e-13
+        # At zero incidence angle both contributions to the hard field agree.
+        c = -cis(-π/4)/(3sqrt(2π*Float64(k)))
+        @test last(pec_wedge_DsDh(w,RayAngles(b,0.0),k,L)) ≈ 2c*g rtol=1e-13
+    end
+end
+
+
 # At h below half a spacing the uncompensated four-term formula evaluates
 # the same kernel twice. A compensated angular sum may recover part of the
 # difference. Check the raw result on the scale of the pair, and require

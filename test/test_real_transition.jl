@@ -41,6 +41,9 @@ include("support/passive_transition_oracle.jl")
     # At a cotangent pole the wedge kernel needs H(0), even though F(0) = 0.
     a = Float64(sqrt(big(π)/2))
     @test UTDKernels._real_transition_ratio(0.0) === complex(a, a)
+    for r in (0.01f0, 0.99f0)
+        @test UTDKernels._real_transition_ratio(r) === UTDKernels._real_transition_ratio(Float64(r))
+    end
     for r in (nextfloat(0.0), floatmin(Float64), 1e-155)
         @test UTDKernels._real_transition_ratio(r) === complex(a, a)
     end
@@ -74,6 +77,13 @@ end
             @test F_utd!(dest, x) === dest
             @test dest == F_utd.(x)
         end
+        # A homogeneous SIMD block and a short tail must round alike.
+        for a in (4.335794f-6, 0.0001799874f0, 3.557809f0, 5.024511f0, 597.6386f0)
+            args = fill(T(a), 33)
+            out = similar(args, ComplexF64)
+            @test F_utd!(out, args) == fill(F_utd(first(args)), length(args))
+            @test F_utd!(view(out, 1:31), view(args, 1:31)) == fill(F_utd(first(args)), 31)
+        end
         # Long runs in each interval exercise vectorized recurrences
         # even if a shorter sweep falls back to the mixed-block path.
         for n in (0, 1, 31, 32, 33, 127, 1024, 8192, 1<<17)
@@ -98,6 +108,16 @@ end
     end
     shared = ones(ComplexF64, 64)
     @test_throws ArgumentError F_utd!(shared, view(reinterpret(Float64, shared), 1:64))
-    @test all(isone, shared)
+    perm = PermutedDimsArray(reshape(shared, 8, 8), (2, 1))
+    x = reshape(view(reinterpret(Float64, shared), 1:64), 8, 8)
+    @test_throws ArgumentError F_utd!(perm, x)
+    pool = ones(128)
+    GC.@preserve pool begin
+        for storage in (Array, Memory)
+            shifted = unsafe_wrap(storage, pointer(pool, 3), 64)
+            @test_throws ArgumentError F_utd!(reinterpret(ComplexF64, pool), shifted)
+        end
+    end
+    @test all(isone, pool) && all(isone, shared)
 end
 end

@@ -22,6 +22,38 @@ passive_relerr(got, reference; floor=1e-300) =
 )
 
 @testset "Passive-sheet complex transition" begin
+    @testset "Single-precision passive values and derivatives" begin
+        for z in ComplexF32[0.125-0.2im, 3, 16-4im, 9.8377905-46.470074im,
+                            prevfloat(48f0), 48, 64-32im]
+            ref = passive_transition_oracle(z)
+            for (f, expected) in zip((F_utd, F_utd_minus_one, F_utd_prime, F_utd_second), ref)
+                value = f(z)
+                @test value isa ComplexF32
+                @test value ≈ expected rtol=2eps(Float32) atol=0
+            end
+            for (f, expected) in ((F_utd, ref[3]), (F_utd_prime, ref[4]))
+                slope = ForwardDiff.derivative(t -> f(complex(t, imag(z))), real(z))
+                @test slope isa ComplexF32
+                @test slope ≈ expected rtol=2eps(Float32) atol=0
+            end
+        end
+    end
+
+    @testset "Passive derivative crossover and imaginary-axis tangents" begin
+        for z in (complex(prevfloat(4.0)), -4.0im, complex(nextfloat(4.0)),
+                  46.55179977416992-11.660618782043457im, -prevfloat(48.0)*im)
+            ref = passive_transition_oracle(z)
+            @test F_utd_prime(z) ≈ ref[3] rtol=2e-12
+            @test F_utd_second(z) ≈ ref[4] rtol=2e-12
+        end
+        for T in (Float32, Float64), y in T.((-0.125,-1,-16)), s in (-one(T), one(T))
+            z = complex(zero(T), y)
+            ref = passive_transition_oracle(z)
+            slope = ForwardDiff.derivative(t -> F_utd(complex(s*t, y)), zero(T))
+            @test slope ≈ s*ref[3] rtol=128eps(T)
+        end
+    end
+
     @testset "sector, root, and wavenumber contracts" begin
         @test F_utd(0.0 + 0.0im) == 0.0 + 0.0im
         @test F_utd_minus_one(0.0 + 0.0im) == -1.0 + 0.0im

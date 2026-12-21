@@ -25,7 +25,70 @@ function safe_sqrt(x::Real)
     # Preserve the principal branch-point behavior, signed zeros and NaNs.
     return sqrt(complex(x))
 end
-safe_sqrt(x::Complex) = sqrt(x)
+
+# Choose the square-root chart from scalar coordinates. A live zero
+# can change sign with an AD seed even when the point is fixed.
+function _axis_root(z)
+    x, y = reim(z)
+    yp = _primal_value(y)
+    if iszero(yp)
+        _primal_value(x) > 0 && return sqrt(z)
+        # Continue from the selected bank of the negative real axis.
+        w = sqrt(-z)
+        return signbit(yp) ? complex(imag(w), -real(w)) : complex(-imag(w), real(w))
+    end
+    # On the imaginary axis both half-angle formulas are well conditioned.
+    h = abs(z)
+    scale = inv(sqrt(oftype(yp, 2)))
+    return complex(sqrt(h+x)*scale, sign(yp)*sqrt(h-x)*scale)
+end
+
+# In wide recovery, write the root as its primal times √(1 + δ/p).
+# The perturbation δ has zero primal, so its (n+1)st power vanishes
+# at AD depth n. Collect the binomial terms over p^n before dividing:
+# separate rounded divisions can destroy exact cancellation in a tangent.
+function _wide_axis_root(z)
+    x, y = _primal_value.(reim(z))
+    p = iszero(x) ? y : x
+    δ = (iszero(x) ? complex(imag(z), -real(z)) : z) - p
+    n = _shadow_ad_depth(z)
+    term = total = δ / 2
+    for k in 2:n
+        term = (term * δ) * (3 - 2k) / (2k)
+        total = total * p + term
+    end
+    root = if iszero(x)
+        h = sqrt(abs(y) / 2)
+        complex(h, copysign(h, y))
+    else
+        sqrt(complex(x, y))
+    end
+    return root * (1 + total / p^n)
+end
+
+function safe_sqrt(z::Complex)
+    _number_contains_ad(z) || return sqrt(z)
+    x, y = _primal_value(real(z)), _primal_value(imag(z))
+    isfinite(x) && isfinite(y) && (iszero(x) != iszero(y)) || return sqrt(z)
+    work = if y isa Union{Float32,Float64}
+        risk, bits = _real_transition_work_parameters(reim(z), typeof(y); native_power=2)
+        if risk
+            bits <= _SHADOW_MAX_PHASE_WORK_BITS || throw(ArgumentError(
+                "square-root derivative seeds exceed the bounded wide workspace",
+            ))
+            _shadow_stable_wide_value(typeof(z), bits, "axis square root") do
+                _wide_axis_root(_faddeeva_widen_bigfloat(z))
+            end
+        else
+            _axis_root(z)
+        end
+    else
+        _axis_root(z)
+    end
+    # Preserve the scalar root exactly, including at subnormal coordinates.
+    base = complex(_primal_value(real(work)), _primal_value(imag(work)))
+    return sqrt(complex(x, y)) - (base - work)
+end
 
 """
     radiation_sqrt(x::Number)

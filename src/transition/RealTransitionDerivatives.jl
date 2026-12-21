@@ -78,8 +78,18 @@ function _transition_faddeeva_value(x::Number)
            _null_wide_faddeeva(im * phase * root)
 end
 
-function _transition_faddeeva_components(x::Number)
-    value = _transition_faddeeva_value(x)
+function _transition_faddeeva_components(x::Number, passive::Bool=false)
+    value = if passive && x isa Complex &&
+               _primal_value(real(x)) >= 0 && _primal_value(imag(x)) <= 0
+        # Here √(ix) = exp(iπ/4)√x. Rotate before taking the root so a
+        # negative imaginary x maps exactly to the positive real axis.
+        # Otherwise the signs of rounded zero tangents can vary with
+        # working precision and prevent convergence of AD recovery.
+        w = safe_sqrt(complex(-imag(x), real(x)))
+        sqrt(BigFloat(pi)) * w * _null_wide_faddeeva(im * w)
+    else
+        _transition_faddeeva_value(x)
+    end
     inverse_x = inv(x)
     recurrence = im + inverse_x / 2
     first = recurrence * value - im
@@ -119,7 +129,7 @@ function _transition_work_component(x::Number, component::Symbol, policy::Symbol
             (component === :Fm1 && radius >= PASSIVE_FM1_RADIUS))
         getproperty(_passive_asymptotic_bundle(x), component)
     else
-        getproperty(_transition_faddeeva_components(x), component)
+        getproperty(_transition_faddeeva_components(x, policy === :passive), component)
     end
     return result
 end

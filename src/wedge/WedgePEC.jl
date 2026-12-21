@@ -199,8 +199,14 @@ end
 Common amplitude prefactor C(k,n) = -exp(-iπ/4) / (2n√(2πk)).
 """
 function pec_wedge_prefactor(k::Number, n::Real)
-    -exp(-im * π/4) / (2 * n * sqrt(2π) * safe_sqrt(_validate_wavenumber(k)))
+    -exp(-im * π/4) / (2 * n * sqrt(2π) * safe_sqrt(_kp_widen(_validate_wavenumber(k))))
 end
+
+# The transition and its prefactor use at least binary64 precision. If
+# k and L are both binary32, widening only after their product can leave
+# very few significant bits even when the final argument is normal.
+@inline _kp_widen(x) = convert(promote_type(typeof(x), Float64), x)
+@inline _kp_transition_scale(k, L) = _kp_widen(k) * L
 
 """
     _cot_F_regularized(psi, a, k, L)
@@ -288,7 +294,7 @@ function _cot_F_at_phase(::Val{high}, phase, psi, a, k, L, n, detuning,
              abs(_primal_value(a)) <= 0.25
     positive_real = k isa Real && L isa Real &&
                     _primal_value(k) > 0 && _primal_value(L) > 0
-    if near_transition || (paired && (positive_real || _number_isfinite(k * L)))
+    if near_transition || (paired && (positive_real || _number_isfinite(_kp_transition_scale(k, L))))
         # Cancel sin(detuning) analytically. An artificial nonzero offset has
         # transition coordinate proportional to sqrt(kL), so it cannot stand
         # for the exact boundary across frequency and distance scales. Keeping
@@ -297,7 +303,7 @@ function _cot_F_at_phase(::Val{high}, phase, psi, a, k, L, n, detuning,
             k_eval, L_eval, unit = promote(float(k), float(L), 1.0)
             _scaled_sqrt_product(k_eval, L_eval, unit)
         else
-            product = (k + 0.0) * (L + 0.0)
+            product = _kp_transition_scale(k, L)
             _number_isfinite(product) || throw(DomainError(product,
                 "non-finite transition scale k*L"))
             safe_sqrt(product)
@@ -370,7 +376,7 @@ function _cot_F_at_phase(::Val{high}, phase, psi, a, k, L, n, detuning,
     if L isa Real &&
        isfinite(_primal_value(L)) && _primal_value(L) > zero(_primal_value(L)) &&
        is_passive_transition_argument(k)
-        X = k * L * a_eval
+        X = _kp_transition_scale(k, L) * a_eval
         # Subnormal products can lose significant digits (or become zero)
         # while sqrt(kLa) is representable. Keep the scaled-product path there.
         if _number_isfinite(X) && _passive_supported_type(X) &&
@@ -392,7 +398,7 @@ function _cot_F_at_phase(::Val{high}, phase, psi, a, k, L, n, detuning,
         isinf(_primal_value(value)) && return scale * CT(cot(angular_eval))
         value
     else
-        X = k * L * a_eval
+        X = _kp_transition_scale(k, L) * a_eval
         _number_isfinite(X) || throw(DomainError(X, "non-finite transition argument k*L*a"))
         safe_sqrt(X)
     end
@@ -469,8 +475,38 @@ end
         end
     end
     detuning = _kp_ray_detuning(j, terms, n, phi, phip)
-    return _cot_F_regularized(terms.psi[j], a, k, L;
-        n=n, detuning=detuning, scale=C)
+    psi, N = terms.psi[j], terms.Nj[j]
+    if _primal_value(psi) isa Float32 && !_kp_reduce_image(N, n)
+        # Away from a pole, rounding φ ± φ′, ψ and a independently can
+        # dominate the soft field when the image pairs nearly cancel.
+        # Keep the represented opening ratio, image and native pole tests.
+        threshold = _kp_transition_threshold(psi, a)
+        if !_kp_near_transition(psi, a, threshold)
+            beta = _kp_widen(phi) + (j <= 2 ? -_kp_widen(phip) : _kp_widen(phip))
+            nw = _kp_widen(n)
+            aw = kp_aj(beta, N, nw)
+            psiw = cotangent_arg(beta, _kp_term_sign_pm(j), nw)
+            # The native pole decision is final. Select between equivalent
+            # paired and ordinary formulas using the same wider distance.
+            return _cot_F_regularized(psiw, aw, k, L;
+                n=nw, detuning=_kp_widen(detuning), scale=C,
+                transition_threshold=0.0)
+        end
+    end
+    return _cot_F_regularized(psi, a, k, L; n=n, detuning=detuning, scale=C)
+end
+
+# Sum each image pair before subtraction so identical incident and
+# reflected pairs cancel exactly at face contact.
+@inline function _pec_kp_pairs(phi, phip, n, k, Li, Lro, Lrn)
+    terms = _pec_four_terms(phi, phip, n)
+    C = pec_wedge_prefactor(k, n)
+
+    c1 = _pec_kp_term(1, terms, n, k, Li, C, phi, phip)
+    c2 = _pec_kp_term(2, terms, n, k, Li, C, phi, phip)
+    c3 = _pec_kp_term(3, terms, n, k, Lrn, C, phi, phip)
+    c4 = _pec_kp_term(4, terms, n, k, Lro, C, phi, phip)
+    return c1 + c2, c3 + c4
 end
 
 """
@@ -507,20 +543,8 @@ function pec_wedge_DsDh(
     # PEC σ-signs are face-symmetric.
     phi, phip, _ = _effective_angles_for_kp(wedge, ang)
 
-    terms = _pec_four_terms(phi, phip, n)
-    C = pec_wedge_prefactor(k, n)
-    CT = typeof(C)
-
-    Ds = zero(CT)
-    Dh = zero(CT)
-
-    for j in 1:4
-        contrib = _pec_kp_term(j, terms, n, k, L, C, phi, phip)
-        Ds += PEC_SIGMA_SOFT[j] * contrib
-        Dh += PEC_SIGMA_HARD[j] * contrib
-    end
-
-    return _checked_coefficients(Ds, Dh)
+    common, refl = _pec_kp_pairs(phi, phip, n, k, L, L, L)
+    return _checked_coefficients(common - refl, common + refl)
 end
 
 """
@@ -559,16 +583,7 @@ function pec_wedge_DsDh(
         Lro, Lrn = Lrn, Lro
     end
 
-    terms = _pec_four_terms(phi, phip, n)
-    C = pec_wedge_prefactor(k, n)
-
-    c1 = _pec_kp_term(1, terms, n, k, Li, C, phi, phip)
-    c2 = _pec_kp_term(2, terms, n, k, Li, C, phi, phip)
-    c3 = _pec_kp_term(3, terms, n, k, Lrn, C, phi, phip)
-    c4 = _pec_kp_term(4, terms, n, k, Lro, C, phi, phip)
-
-    common = c1 + c2
-    refl = c3 + c4
+    common, refl = _pec_kp_pairs(phi, phip, n, k, Li, Lro, Lrn)
     Ds = common + Rs * refl
     Dh = common + Rh * refl
 

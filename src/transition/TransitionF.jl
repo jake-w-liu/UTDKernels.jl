@@ -103,7 +103,7 @@ include("RealTransitionCoefficients.jl")
 # Scalar and vector loops can contract muladd differently. Make each
 # rounding point explicit so a value never depends on its neighbours.
 # Emit a short straight-line recurrence for each fixed polynomial.
-# This keeps the coefficient loads out of the array loop.
+# This exposes the constant coefficients to the compiler.
 @generated function _transition_horner(x, c::NTuple{N,Float64}) where N
     value = :(c[$N])
     for i in N-1:-1:1
@@ -126,7 +126,9 @@ end
 
 # F(r²)/r is analytic at zero. Use the same scaled function for the
 # transition and for the finite product with a cotangent pole.
-@inline function _real_transition_ratio(r, small=r <= 0x1p-6)
+@inline function _real_transition_ratio(root, small=root <= 0x1p-6)
+    # Form every power in the precision of the polynomial coefficients.
+    r = root isa Union{Float16,Float32} ? Float64(root) : root
     if small
         # H(r) = F(r²)/r obeys H' = 2irH - 2i. Its degree-eight
         # series has a remainder below 2e-18 for 0 ≤ r ≤ 1/64.

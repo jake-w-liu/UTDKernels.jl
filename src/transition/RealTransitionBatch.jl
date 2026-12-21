@@ -60,19 +60,38 @@ function _transition_array!(dest, x)
     return dest
 end
 
+# A permutation can hide a shared parent from mightalias. Also check
+# byte ranges for array headers at different offsets in the same buffer.
+@inline function _transition_storage(a)
+    p = parent(a)
+    return p === a || !(p isa AbstractArray) ? a : _transition_storage(p)
+end
+
+_transition_overlap(a, b) = Base.mightalias(a, b)
+@inline function _transition_overlap(a::Union{Array,Memory}, b::Union{Array,Memory})
+    GC.@preserve a b begin
+        p, q = UInt(pointer(a)), UInt(pointer(b))
+        return p <= q ? q - p < sizeof(a) : p - q < sizeof(b)
+    end
+end
+
 """
     F_utd!(dest, x)
 
 Write `F_utd(x[i])` to each corresponding element of `dest` and return
 `dest`. The input is an array of `Float32` or `Float64` and the output
 has element type `ComplexF64`. The two arrays must have identical axes
-and disjoint storage. Scalar domain errors propagate and may leave earlier
-elements written. Dense arrays of nearby positive arguments can share
+and disjoint storage. Each output index must designate a distinct element.
+The overlap check may conservatively reject views of a common parent.
+A scalar domain error may leave earlier elements written. Dense arrays can share
 a vectorized polynomial evaluation.
 """
 function F_utd!(dest::AbstractArray{ComplexF64}, x::AbstractArray{T}) where {T<:Union{Float32,Float64}}
     axes(dest) == axes(x) || throw(DimensionMismatch("output and input axes must match"))
-    Base.mightalias(dest, x) && throw(ArgumentError("output must not alias the transition arguments"))
+    isempty(x) && return dest
+    if Base.mightalias(dest, x) || _transition_overlap(_transition_storage(dest), _transition_storage(x))
+        throw(ArgumentError("output must not alias the transition arguments"))
+    end
     if dest isa Array && x isa Array && isconcretetype(T) && length(x) >= _TRANSITION_BLOCK_SIZE
         return _transition_array!(dest, x)
     end

@@ -74,9 +74,11 @@ end
     return radius <= oftype(radius, _FADDEEVA_TAYLOR_RADIUS)
 end
 
+# Subtract the reversed perturbation in both widenings. Adding a zero
+# displacement to −0 would change the side of a square-root branch cut.
 @inline function _faddeeva_widen_bigfloat(value::Real)
     primal = _primal_value(value)
-    return (value - primal) + BigFloat(primal)
+    return BigFloat(primal) - (primal - value)
 end
 
 @inline function _faddeeva_widen_bigfloat(value::Complex)
@@ -88,7 +90,7 @@ end
 
 @inline function _faddeeva_widen_float64(value::Real)
     primal = _primal_value(value)
-    return (value - primal) + Float64(primal)
+    return Float64(primal) - (primal - value)
 end
 
 @inline function _faddeeva_widen_float64(value::Complex)

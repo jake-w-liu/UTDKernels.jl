@@ -8,6 +8,8 @@ roots remain principal; this file never uses the material-wave branch policy.
 
 const PASSIVE_SMALL_RADIUS = 0.35
 const PASSIVE_LARGE_RADIUS = 48.0
+# Wide AD recovery uses the high-precision inverse-power residual from
+# this point. The native Gaussian rule forms the residual directly.
 const PASSIVE_FM1_RADIUS = 40.0
 const PASSIVE_MAX_SMALL_TERMS = 180
 const PASSIVE_MAX_ASYMPTOTIC_TERMS = 80
@@ -232,7 +234,10 @@ end
 function _passive_direct_bundle(x)
     _, phase, leading = _passive_constants(x)
     root = safe_sqrt(x)
-    value = leading * root * _faddeeva_erfcx(phase * root)
+    # The direct interval has |x| < 4, well below the erfcx AD
+    # widening threshold at |phase * root| = 8.
+    scaled = _faddeeva_erfcx(phase * root)::typeof(x)
+    value = leading * root * scaled
     recurrence = complex(zero(real(x)), one(real(x))) + inv(2x)
     first = recurrence * value - complex(zero(real(x)), one(real(x)))
     second = recurrence * first - value / (2 * (x * x))
@@ -241,33 +246,63 @@ function _passive_direct_bundle(x)
     return (; F=value, Fm1=value - one(value), Fp=first, Fpp=second)
 end
 
+# On the passive sheet, F(z) - 1 = E[iu/(z-iu)], u = t², with
+# density exp(-t²)/√π. Since Im(z) ≤ 0, |z-iu| ≥ |z|. Differentiate the
+# same rational integrand twice instead of subtracting nearly equal
+# terms of the differential equation. The real-axis weights include u.
+function _passive_gaussian_bundle(z)
+    x, y = reim(z)
+    xx = x*x
+    residual = first = second = zero(z)
+    nodes, weights = _REAL_TRANSITION_GAUSSIAN_RULE
+    @inbounds for j in eachindex(nodes)
+        t = nodes[j] - y
+        d = inv(xx + t*t)
+        kernel = complex(x*d, t*d)
+        term = complex(-t*d, x*d) * weights[j]
+        slope = term * kernel
+        residual += term
+        first -= slope
+        second += slope * kernel
+    end
+    return (; F=one(z)+residual, Fm1=residual, Fp=first, Fpp=2second)
+end
+
 """Internal passive bundle returning `F`, `F-1`, `F'`, and `F''`."""
 function _passive_transition_all(x::Number)
     argument = _require_passive_supported(_require_passive_transition(x))
     radius = _primal_value(abs(argument))
     iszero(radius) && return _passive_zero_bundle(argument)
+    # Retain guard digits through the series, both derivatives and their
+    # AD tangents. Round each requested result only after evaluation.
+    # Sheet and interval decisions still use the original coordinates.
+    if _passive_base_type(argument) === Float32
+        work = _passive_nonzero_bundle(_faddeeva_widen_float64(argument), radius)
+        return map(v -> convert(typeof(argument), v), work)
+    end
+    return _passive_nonzero_bundle(argument, radius)
+end
+
+function _passive_nonzero_bundle(argument, radius)
     radius <= PASSIVE_SMALL_RADIUS && return _passive_small_bundle(argument)
     radius >= PASSIVE_LARGE_RADIUS && return _passive_asymptotic_bundle(argument)
 
-    direct = _passive_direct_bundle(argument)
-    if radius >= PASSIVE_FM1_RADIUS
-        tail = _passive_asymptotic_bundle(argument)
-        return (; F=direct.F, Fm1=tail.Fm1, Fp=direct.Fp, Fpp=direct.Fpp)
-    end
-    return direct
+    radius >= _REAL_TRANSITION_GAUSSIAN_MINIMUM && return _passive_gaussian_bundle(argument)
+    return _passive_direct_bundle(argument)
 end
 
-# Public scalar calls retain the existing backend. For supported AD germs,
-# range checks cover the native complex divisions, then a nonfinite selected
-# result also triggers recovery. Unused bundle fields are never projected.
+# Check the native range before complex division on AD inputs. A nonfinite
+# selected result also triggers recovery. Only the requested component
+# has to fit the output type.
 function _passive_transition_component(x::Number, component::Symbol)
     !_number_contains_ad(x) && return getproperty(_passive_transition_all(x), component)
     argument = _require_passive_supported(_require_passive_transition(x))
     radius = _primal_value(abs(argument))
     iszero(radius) && return getproperty(_passive_zero_bundle(argument), component)
     values = (real(argument), imag(argument))
-    ranges = _scalar_leaf_range.(values)
-    low, high = minimum(first, ranges), maximum(last, ranges)
+    lo_re, hi_re = _scalar_leaf_range(real(argument))
+    lo_im, hi_im = _scalar_leaf_range(imag(argument))
+    low, high = min(lo_re, lo_im), max(hi_re, hi_im)
     depth = maximum(_shadow_ad_depth, values)
     base_power = radius <= PASSIVE_SMALL_RADIUS ? (component === :Fpp ? 6 : 2) :
                  radius >= PASSIVE_LARGE_RADIUS ? 4 : 8

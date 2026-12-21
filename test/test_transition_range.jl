@@ -260,3 +260,78 @@ end
         end
     end
 end
+
+@testset "Principal root on both imaginary half-axes" begin
+    for T in (Float32, Float64), y in (one(T), 3nextfloat(zero(T))), s in (-one(T), one(T))
+        z = complex(zero(T), s*y)
+        seed = complex(-one(T), s)
+        ref = Complex{BigFloat}(seed)/(2sqrt(Complex{BigFloat}(z)))
+        slope = ForwardDiff.derivative(t -> UTDKernels.safe_sqrt(z + t*seed), zero(T))
+        @test slope ≈ ref rtol=8eps(T)
+    end
+    # Both the mixed derivative and the two seeds are representable.
+    y = nextfloat(0.0)
+    z = complex(0.0, -y)
+    mixed = ForwardDiff.derivative(0.0) do x
+        ForwardDiff.derivative(t -> UTDKernels.safe_sqrt(z + (t + y*x)), 0.0)
+    end
+    r = sqrt(Complex{BigFloat}(z))
+    @test mixed ≈ -BigFloat(y)/(4r^3) rtol=8eps()
+end
+
+@testset "Passive imaginary-axis tangents retain analytic zeros in wide recovery" begin
+    ref = transition_range_complex_reference(-16im)
+    for (T, seed) in ((Float32, 2f0^-14), (Float64, 2.0^128))
+        for (g, order) in ((F_utd, 1), (F_utd_minus_one, 1),
+                           (F_utd_prime, 2), (F_utd_second, 3))
+            for v in (complex(seed, -zero(T)), complex(zero(T), seed))
+                slope = ForwardDiff.derivative(t -> g(complex(zero(T), T(-16)) + t*v), zero(T))
+                target = Complex{T}(ref[order+1] * Complex{BigFloat}(v))
+                @test slope ≈ target rtol=4eps(T)
+                @test iszero(isodd(order) == iszero(imag(v)) ? real(slope) : imag(slope))
+            end
+        end
+    end
+end
+
+@testset "Widened passive tangents retain both sides of the principal cut" begin
+    for (T, tiny) in ((Float32, 1f-26), (Float64, 1e-180)), y in (zero(T), -zero(T))
+        x = -eps(T)
+        z = complex(x, y)
+        # The axis tolerance admits small negative coordinates. Approach
+        # along the selected side, never across the cut.
+        ref = transition_range_complex_reference(z)
+        @test F_utd(z) ≈ ref[1] rtol=16eps(T)
+        for seed in (one(T), tiny), (g, order) in ((F_utd,1), (F_utd_prime,2), (F_utd_second,3))
+            slope = ForwardDiff.derivative(t -> g(complex(x + t*seed, y)), zero(T))
+            @test slope ≈ ref[order+1]*BigFloat(seed) rtol=128eps(T)
+        end
+    end
+end
+
+@testset "Mixed principal-root slopes on signed real axes" begin
+    function mixed_root(z, a, b, c)
+        d(x, u) = ForwardDiff.Dual{:inner}(x, u)
+        pair(x, u, v, w) = ForwardDiff.Dual{:outer}(d(x, u), d(v, w))
+        part(x) = ForwardDiff.partials(ForwardDiff.partials(x)[1])[1]
+        t = complex(pair.(reim(z), reim(a), reim(b), reim(c))...)
+        value = UTDKernels.safe_sqrt(t)
+        return complex(part(real(value)), part(imag(value)))
+    end
+    for (T, em, ea) in ((Float32, -36, 37), (Float64, -300, 287))
+        m, a = ldexp(one(T), em), ldexp(one(T), ea)
+        h = sqrt(floatmin(T))
+        for side in (-1, 1), y in (zero(T), -zero(T))
+            z = complex(side*m, y)
+            ref = -BigFloat(a)^2 / (2sqrt(Complex{BigFloat}(z))^3)
+            got = mixed_root(z, complex(a, -a), complex(a, a), zero(z))
+            @test got ≈ ref rtol=8eps(T)
+            # c = a*b/(2z) cancels the mixed term exactly.
+            @test iszero(mixed_root(complex(side*h, y), complex(h),
+                                    complex(zero(T), h), complex(zero(T), side*h/2)))
+        end
+    end
+    h = ldexp(1.0, 512)
+    @test iszero(mixed_root(complex(-9h, -0.0), complex(3h),
+                            complex(0.0, 6h), complex(0.0, -h)))
+end

@@ -163,7 +163,7 @@ end
 
 # On a remote image ψ = σNπ + δ. The parity cancels within a
 # cotangent, but is needed when sines from different images multiply.
-@inline function _grazing_image_angle(beta,s,N,n,alpha)
+@inline function _grazing_isolated_angle(beta,s,N,alpha)
     b,a=_primal_value(beta),_primal_value(alpha)
     if b isa Float64 && a isa Float64 && abs(N)<maxintfloat(Float64) &&
        _grazing_term_is_reduced(b,s,a,N)
@@ -176,7 +176,12 @@ end
             return (Float64(pi)*live)/(2alpha)
         end
     end
-    return _kp_high_numerator(beta,s,N,n,nothing,true)
+    return nothing
+end
+
+@inline function _grazing_image_angle(beta,s,N,n,alpha)
+    d = _grazing_isolated_angle(beta,s,N,alpha)
+    return d === nothing ? _kp_high_numerator(beta,s,N,n,nothing,true) : d
 end
 
 @inline function _grazing_sine(beta,s,n,alpha=n*pi)
@@ -271,12 +276,9 @@ end
     return true
 end
 
-@inline function _grazing_scale(k,L,reduce)
-    native=k*L
-    if reduce || !_number_isfinite(native) || _primal_iszero(native)
-        return (k+0.0)*L
-    end
-    return native
+@inline function _grazing_subnormal(x)
+    t = _primal_value(x)
+    return t isa Union{Float16,Float32,Float64} && issubnormal(t)
 end
 
 # A negative physical difference is the exchange of two rays.
@@ -303,7 +305,15 @@ end
             "the branch-local kernel is at a separate UTD transition; use pec_wedge_DsDh"))
         return _kp_low_detuning(beta, sigma, N, n, Float64(_primal_value(beta)), 0.0), true
     end
-    return cotangent_arg(beta,sigma,n), false
+    psi = cotangent_arg(beta,sigma,n)
+    # Preserve the public pole at an exactly zero argument. At any
+    # resolved, isolated pole use d = ψ - σNπ for both factors. Since
+    # 2nd = π - σ(2αN - β), a = 2 sin²(nd) on either side of the pole.
+    if !_primal_iszero(psi)
+        d = _grazing_isolated_angle(beta,sigma,N,alpha)
+        d === nothing || return d, true
+    end
+    return psi, false
 end
 
 """
@@ -332,14 +342,14 @@ function two_term_kernel(beta::Real, wedge::Wedge, k::Number, L::Number)
         if high && !_primal_iszero(psi) && abs(_primal_value(psi))<=0.25
             return _cot_F_regularized(psi,a,k,L;n,detuning=psi,transition_threshold=0.25)
         end
-        x = _grazing_scale(k,L,high)*a
+        kL = _kp_transition_scale(k, L)
+        x = kL * a
         sψ = sin(psi)
         x_real_primal = _primal_value(real(x))
-        if !(x_real_primal > zero(x_real_primal)) || _primal_iszero(sψ)
-            # A positive real product can underflow even though √(kLa) and the
-            # final kernel term remain representable. Use the scaled term path
-            # only for that case; preserve the established direct arithmetic at
-            # ordinary scales so validation baselines remain bit-for-bit stable.
+        tiny = k isa Real && L isa Real && (_grazing_subnormal(kL) || _grazing_subnormal(x))
+        if tiny || !(x_real_primal > zero(x_real_primal)) || _primal_iszero(sψ)
+            # A subnormal intermediate loses significant bits before the
+            # square root, even when the root itself has normal magnitude.
             if k isa Real && L isa Real &&
                _primal_value(k) > zero(_primal_value(k)) &&
                _primal_value(L) > zero(_primal_value(L)) &&
@@ -553,7 +563,7 @@ function two_term_kernel_derivative(beta::Real, wedge::Wedge, k::Number, L::Numb
             sψ = sin(psi)
         end
         dψ = sigma / (2 * (high ? n+0.0 : n))
-        kL = _grazing_scale(k,L,high)
+        kL = _kp_transition_scale(k, L)
         x = kL * a
         if isinf(real(x))
             # Far-field limit L → ∞: F(x) → 1 and cot(ψ)·F'(x)·(kL)·a' → 0
@@ -562,13 +572,13 @@ function two_term_kernel_derivative(beta::Real, wedge::Wedge, k::Number, L::Numb
             return complex(-dψ / (sψ * sψ))
         end
         cotψ = cos(psi) / sψ
-        if _primal_iszero(x)
+        if _primal_iszero(x) || _grazing_subnormal(kL) || _grazing_subnormal(x)
             k_eval, L_eval, a_eval = promote(float(k), float(L), float(a))
             sqrtX = _scaled_sqrt_product(k_eval, L_eval, a_eval)
             !_primal_iszero(sqrtX) || throw(GrazingDomainError(
                 "kernel derivative is singular/non-smooth at a separate UTD transition",
             ))
-            # kL·a underflowed although √(kLa), F, and dF/dβ are representable.
+            # Recover √(kLa) before the small product loses precision.
             # From F'=(i+1/(2x))F-i and x'=kL·a', evaluate the exact rearrangement
             # F' x' = F a'/(2a) + i(kL)a'(F-1) without dividing by x.
             F = _transition_value_from_sqrt(sqrtX)
@@ -809,7 +819,7 @@ function _interval_report_local(
     # comparison can use a tangent to break a tie at either endpoint.
     # Keep the original live angles for quadrature and the derivative.
     lo, hi, index, center, span, opening = _primal_value.((beta_lo,beta_hi,n,phi,h,alpha))
-    kL = _grazing_scale(k_primal, _primal_value(L), _kp_reciprocal_chart(index))
+    kL = _kp_transition_scale(k_primal, _primal_value(L))
     min_sin = Inf
     min_x = Inf
     min_branch = Inf

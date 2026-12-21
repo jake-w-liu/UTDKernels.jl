@@ -195,12 +195,13 @@ values = similar(x, ComplexF64)
 F_utd!(values, x)
 ```
 
-For dense arrays the evaluator checks a block of inputs at a time. If
-both endpoints of the block's value range lie in the same positive
-interval, one loop evaluates that polynomial for the whole block. This
-allows vectorization without sorting or copying the inputs. A block that
-crosses an interval boundary follows the scalar path. For a short or
-randomly ordered vector, `map!(F_utd, values, x)` avoids the interval check.
+For plain `Array` inputs and outputs with at least 32 elements, the
+evaluator scans blocks of `Float32` or `Float64` arguments. If the
+smallest and largest arguments lie in the same positive interval, a
+single loop evaluates the corresponding formula throughout the block.
+This allows vectorization without sorting or copying the inputs.
+Blocks that cross an interval boundary use the scalar path. For randomly
+ordered data, `map!(F_utd, values, x)` skips the block scan.
 
 ## Step-by-step derivation: erfc to erfcx
 
@@ -260,7 +261,10 @@ e^{+i(\pi/4 + x)} \cdot e^{-ix} = e^{+i\pi/4} \cdot e^{+ix} \cdot e^{-ix} = e^{+
 \boxed{F(x) = \sqrt{\pi x}\;e^{+i\pi/4}\;\operatorname{erfcx}\!\bigl(e^{+i\pi/4}\sqrt{x}\bigr).}
 ```
 
-This is the form used in the implementation. No cancellation between exponentially large and exponentially small factors remains, which is the key source of numerical robustness.
+The general evaluation uses this scaled form to avoid multiplying an
+exponentially large factor by an exponentially small one. For positive
+`Float32` and `Float64` arguments, the piecewise formulas above evaluate
+the same function.
 
 ## Limiting behaviour
 

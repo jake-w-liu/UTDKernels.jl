@@ -44,13 +44,18 @@ One internal regime selector evaluates ``F``, ``F-1``, ``F'``, and ``F''``
 together:
 
 - a convergent series in ``\sqrt{x}`` handles small ``|x|``;
-- scaled complementary-error-function evaluation handles intermediate
-  arguments; and
-- a differentiated inverse-power series handles large ``|x|``.
+- the scaled complementary error function supplies the value through
+  the rest of the interval ``|x| < 4``;
+- Gaussian quadrature evaluates the residual and its derivatives for
+  ``4 \le |x| < 48``; and
+- a differentiated inverse-power series handles larger arguments.
 
-The residual switches to its inverse-power form before direct subtraction
-loses `F-1`. The large-argument derivatives likewise avoid subtracting two
-order-one terms in the transition differential equation. These complex-sector
+If ``t`` has density ``\exp(-t^2)/\sqrt{\pi}``, then
+``F(x)-1 = E[it^2/(x-it^2)]``. On the passive sheet the denominator has
+magnitude at least ``|x|``. Differentiating this fraction under the integral
+avoids cancellation as ``F`` approaches one. For `ComplexF32` the code
+uses `Float64` arithmetic internally and rounds each result to the input
+precision. These complex-sector
 switches are separate from the established positive-real thresholds of
 `F_utd_minus_one(::Real)` and `F_utd_prime(::Real)`; those methods retain their
 existing behavior.
