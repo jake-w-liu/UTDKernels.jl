@@ -161,7 +161,9 @@ when the real part rounds to one. The three reciprocal intervals meet at
 ``x=4`` and ``x=16``. The generator in `tools/real_transition_coefficients.jl`
 uses Chebyshev nodes and the independent high-precision test evaluator.
 Evaluating the even and odd powers separately lets the two Horner
-recurrences run concurrently.
+recurrences run concurrently. Each Horner step uses an explicit fused
+multiply-add. This fixes the rounding point so that a sample has the
+same value in a vectorized block as it has in isolation.
 
 For ``x\ge 2^{10}`` use Gaussian moments. With
 ``u=t^2`` and Gaussian weight ``e^{-t^2}/\sqrt{\pi}``, the integrand

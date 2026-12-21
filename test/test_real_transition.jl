@@ -74,7 +74,9 @@ end
             @test F_utd!(dest, x) === dest
             @test dest == F_utd.(x)
         end
-        for n in (0, 1, 31, 32, 33, 127, 1024)
+        # Long runs in each interval exercise vectorized recurrences
+        # even if a shorter sweep falls back to the mixed-block path.
+        for n in (0, 1, 31, 32, 33, 127, 1024, 8192, 1<<17)
             x = exp2.(range(T(-18), T(31); length=max(n,2)))[1:n]
             dest = similar(x, ComplexF64)
             @test F_utd!(dest, x) == F_utd.(x)

@@ -100,13 +100,28 @@ F_utd(x::Number) = _F_utd_erfcx(x)
 
 include("RealTransitionCoefficients.jl")
 
+# Scalar and vector loops can contract muladd differently. Make each
+# rounding point explicit so a value never depends on its neighbours.
+# Emit a short straight-line recurrence for each fixed polynomial.
+# This keeps the coefficient loads out of the array loop.
+@generated function _transition_horner(x, c::NTuple{N,Float64}) where N
+    value = :(c[$N])
+    for i in N-1:-1:1
+        value = :(fma(x, $value, c[$i]))
+    end
+    return quote
+        Base.@inline
+        $value
+    end
+end
+
 # Evaluate the even and odd powers independently. This halves the depth
 # of each multiply-add chain without changing the interpolation nodes.
 @inline function _real_transition_poly(u, coefficients::NTuple{N,Float64}) where N
     even = ntuple(j -> coefficients[2j-1], Val((N+1) ÷ 2))
     odd = ntuple(j -> coefficients[2j], Val(N ÷ 2))
     u2 = u*u
-    return muladd(u, evalpoly(u2, odd), evalpoly(u2, even))
+    return fma(u, _transition_horner(u2, odd), _transition_horner(u2, even))
 end
 
 # F(r²)/r is analytic at zero. Use the same scaled function for the
@@ -118,10 +133,10 @@ end
         a = 1.2533141373155003  # sqrt(π/2) rounded once to Float64
         x = r*r
         y = x*x
-        c = muladd(y, muladd(y, a/24, -a/2), a)
-        s = x*muladd(y, -a/6, a)
-        return complex(muladd(r*x, muladd(y, -16/105, 4/3), c-s),
-                       muladd(r, muladd(y, 8/15, -2.0), c+s))
+        c = fma(y, fma(y, a/24, -a/2), a)
+        s = fma(y, -a/6, a)
+        return complex(fma(r*x, fma(y, -16/105, 4/3), fma(-x, s, c)),
+                       fma(r, fma(y, 8/15, -2.0), fma(x, s, c)))
     end
     u = 2r - 1
     return complex(_real_transition_poly(u, _UTD_ROOT_RE),
@@ -151,8 +166,8 @@ end
         # Gaussian moment bounds each component's remainder independently.
         h = 0.5/v
         y = -h*h
-        return complex(evalpoly(y, (1.0, 3.0, 105.0, 10395.0)),
-                       h*evalpoly(y, (1.0, 15.0, 945.0, 135135.0)))
+        return complex(_transition_horner(y, (1.0, 3.0, 105.0, 10395.0)),
+                       h*_transition_horner(y, (1.0, 15.0, 945.0, 135135.0)))
     end
     # v is already positive. Making that fact explicit removes the
     # negative-root exception path in the vectorized loop.
@@ -181,7 +196,7 @@ end
         i = _real_transition_poly(u, _UTD_FAR_IM)
     end
     y = inv(v)
-    return complex(muladd(y*y, r, 1.0), y*i)
+    return complex(fma(y*y, r, 1.0), y*i)
 end
 
 # Promote before taking the square root. Other numeric types keep the
