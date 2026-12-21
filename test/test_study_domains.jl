@@ -345,6 +345,26 @@ end
     @test S.field_sensitivity_remainder(kap,p,center,radius;npanels=8)≈direct rtol=5e-14
 end
 
+@testset "Receiver coordinates and integral precision" begin
+    square32(x::Float32) = x*x
+    integrate(f, hi=1f0) = S.receiver_quadrature(f, 0f0, hi; npanels=3, order=4)
+    @test integrate(square32) ≈ 1f0/3 rtol=2eps(Float32)
+    @test integrate(square32) isa Float32
+    @test integrate(x -> complex(x, x*x)) isa ComplexF32
+    @test integrate(x -> [x, x*x]) isa Vector{Float32}
+    @test integrate(Float64) isa Float64
+    @test integrate(identity, 1.0) isa Float64
+    @test_throws DomainError integrate(_ -> floatmax(Float32), 2f0)
+
+    # The derivative with respect to the upper bound equals the endpoint value.
+    slope = ForwardDiff.derivative(t -> integrate(x -> x*x, t), 2f0)
+    @test slope isa Float32
+    @test slope ≈ 4f0 rtol=3eps(Float32)
+    gain = ForwardDiff.derivative(a -> integrate(x -> a*x*x), 1f0)
+    @test gain isa Float32
+    @test gain ≈ 1f0/3 rtol=2eps(Float32)
+end
+
 @testset "Zero phase factors and exact receiver identities" begin
     S=UTDKernels.ShadowSensitivity
     for scale in (1e-200,1e200)

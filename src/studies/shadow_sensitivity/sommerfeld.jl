@@ -168,7 +168,8 @@ end
     receiver_quadrature(fun, lo, hi; npanels, order=12, max_panels=10_000_000)
 
 Composite Gauss--Legendre action for a pure scalar or array-valued receiver
-integrand. The accumulator retains the sample's element type and shape,
+integrand. Each callback receives a coordinate in the floating-point type of
+the bounds. The result promotes that type with the sampled element types,
 including ForwardDiff tangents. Panels are fixed while differentiating.
 """
 function receiver_quadrature(integrand, lo::Real, hi::Real;
@@ -177,8 +178,11 @@ function receiver_quadrature(integrand, lo::Real, hi::Real;
     isfinite(lo) && isfinite(hi) && lo < hi || throw(ArgumentError("receiver interval requires finite lo < hi"))
     1 <= npanels <= max_panels || throw(ArgumentError("receiver panel count must lie in 1:max_panels"))
     nodes,weights=UTDKernels._cached_gauss_legendre_rule(order)
-    sample=integrand(lo/2+hi/2)
+    center=lo/2+hi/2
+    sample=integrand(center)
     _receiver_isfinite(sample) || throw(DomainError(sample,"receiver integrand must be finite"))
+    # Quadrature weights can widen the sum without changing callback dispatch.
+    T=promote_type(typeof(center),eltype(sample))
     total=zero(sample)
     for panel in 1:npanels
         fraction_left=(panel-1)/npanels
@@ -190,8 +194,9 @@ function receiver_quadrature(integrand, lo::Real, hi::Real;
         average=sample
         weight_total=zero(first(weights))
         for j in eachindex(nodes)
-            value=integrand(mid+halfwidth*nodes[j])
+            value=integrand(oftype(center,mid+halfwidth*nodes[j]))
             _receiver_isfinite(value) || throw(DomainError(value,"receiver integrand must be finite"))
+            T=promote_type(T,eltype(value))
             next_weight=weight_total+weights[j]
             average=_receiver_mean_update(average,value,weights[j]/next_weight)
             weight_total=next_weight
@@ -203,8 +208,9 @@ function receiver_quadrature(integrand, lo::Real, hi::Real;
             (halfwidth*average)*weight_total
         total+=contribution
     end
-    _receiver_isfinite(total) || throw(DomainError(total,"receiver integral exceeds the active numeric range"))
-    return total
+    result=eltype(total) === T ? total : convert.(T,total)
+    _receiver_isfinite(result) || throw(DomainError(result,"receiver integral exceeds the active numeric range"))
+    return result
 end
 
 _gl_panels(integrand,lo::Real,hi::Real,npanels::Integer,order::Integer) =

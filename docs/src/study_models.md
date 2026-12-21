@@ -83,8 +83,10 @@ Complete misfit-test jets preserve the exact zero-bearing identity `D(s)=0`
 and the zero test outside compact receiver support before evaluating separate
 large field terms. Unrepresentable nonzero jets raise a domain error.
 
-`ShadowSensitivity.receiver_quadrature` integrates finite scalar or array
-receiver callbacks with their promoted element type. The panel count must lie
+`ShadowSensitivity.receiver_quadrature` calls the receiver at coordinates
+with the floating-point type of the bounds. For example, two `Float32`
+bounds permit a callback accepting only `Float32`. The integral promotes
+the coordinate and sampled element types. The panel count must lie
 in `1:max_panels` (default maximum ten million), and Gauss order in `1:2048`.
 Callbacks must be pure; a midpoint sample initializes the accumulator before
 quadrature nodes are evaluated. Non-finite samples raise a domain error.
