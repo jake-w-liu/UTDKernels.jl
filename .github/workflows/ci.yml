@@ -35,8 +35,8 @@ jobs:
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
 
-  legacy-forwarddiff:
-    name: ForwardDiff 0.10 / latest Julia / Ubuntu
+  minimum-forwarddiff:
+    name: Minimum ForwardDiff / latest Julia / Ubuntu
     runs-on: ubuntu-latest
     env:
       JULIA_NUM_THREADS: '4'
@@ -46,7 +46,7 @@ jobs:
         with:
           version: '1'
       - uses: julia-actions/cache@v3
-      - name: Full tests with ForwardDiff 0.10
+      - name: Full tests with the minimum supported ForwardDiff
         shell: julia --color=yes --startup-file=no --check-bounds=yes {0}
         run: |
           using Pkg, TOML, UUIDs
@@ -54,8 +54,9 @@ jobs:
           package_root = pwd()
           project = TOML.parsefile(joinpath(package_root, "Project.toml"))
           fd_uuid = UUID(project["extras"]["ForwardDiff"])
+          minimum_fd = VersionNumber(project["compat"]["ForwardDiff"])
           specs = [name == "ForwardDiff" ?
-                   Pkg.PackageSpec(name=name, uuid=UUID(project["extras"][name]), version="0.10") :
+                   Pkg.PackageSpec(name=name, uuid=UUID(project["extras"][name]), version=minimum_fd) :
                    Pkg.PackageSpec(name=name, uuid=UUID(project["extras"][name]))
                    for name in project["targets"]["test"]]
 
@@ -65,9 +66,9 @@ jobs:
               Pkg.add(specs)
               Pkg.pin(Pkg.PackageSpec(name="ForwardDiff", uuid=fd_uuid))
               fd = Pkg.dependencies()[fd_uuid]
-              @assert fd.version !== nothing && fd.version.major == 0 && fd.version.minor == 10
+              @assert fd.version == minimum_fd
               @assert fd.is_pinned
-              @info "Full tests with pinned legacy ForwardDiff" version=fd.version
+              @info "Full tests with minimum supported ForwardDiff" version=fd.version
               Pkg.test(Pkg.PackageSpec(name=project["name"], uuid=UUID(project["uuid"]));
                        allow_reresolve=false)
           end

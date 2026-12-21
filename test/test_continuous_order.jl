@@ -970,3 +970,10 @@ const CONTINUOUS_ALLOC_COEFFICIENTS =
         @test @allocated(_continuous_hierarchy_allocation_probe()) <= 16384
     end
 end
+
+@testset "Transverse slopes on the real saddle axis" begin
+    for order in (0.005, 1.0, 2.0), x in (-1.0, 1.0)
+        slope(v) = ForwardDiff.derivative(t -> continuous_order_transition(order, x + t*v), 0.0)
+        @test slope(1.0im) ≈ im*slope(1.0) rtol=2e-11
+    end
+end

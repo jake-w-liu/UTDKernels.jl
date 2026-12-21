@@ -2,6 +2,12 @@
 
 This chapter derives the custom derivative rule for ``\operatorname{erfcx}`` that enables forward-mode automatic differentiation (AD) through the UTD diffraction-coefficient pipeline at smooth operating points, explains the complex chain rule used by the ForwardDiff extension, and demonstrates gradient computation.
 
+Load ForwardDiff 1.5.1 or a later 1.x release to activate the extension.
+When a complex argument lies on an axis, its transverse derivative can
+still change the phase. For example, the derivative of
+``\exp(a+it)`` at ``t=0`` is ``i\exp(a)``. The kernels retain this factor
+when the imaginary part of the exponent vanishes.
+
 ## Why AD for UTD?
 
 Many modern applications of UTD require **gradients** of diffracted fields with respect to physical parameters:

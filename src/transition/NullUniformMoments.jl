@@ -188,7 +188,7 @@ function _null_moment_asymptotic_with_error(
 
     continuation = zero(C)
     if include_continuation && _primal_value(imag(work_z)) < 0
-        gaussian = exp(-work_z * work_z)
+        gaussian = _transition_exp(-work_z * work_z)
         power = work_z^moment_order
         direct_continuation = 2power * gaussian
         continuation = if _number_isfinite(direct_continuation) &&
@@ -198,7 +198,7 @@ function _null_moment_asymptotic_with_error(
         else
             setprecision(BigFloat, 256) do
                 wide_z = _faddeeva_widen_bigfloat(work_z)
-                wide_continuation = 2wide_z^moment_order * exp(-wide_z * wide_z)
+                wide_continuation = 2wide_z^moment_order * _transition_exp(-wide_z * wide_z)
                 convert(C, wide_continuation)
             end
         end
@@ -586,7 +586,7 @@ function _null_wide_asymptotic_moment(z::Number, order::Int)
         "wide moment asymptotic produced no nonzero term",
     ))
     if _primal_value(imag(z)) < 0
-        best += 2z^order * exp(-z * z)
+        best += 2z^order * _transition_exp(-z * z)
     end
     return best
 end
@@ -601,7 +601,9 @@ function _null_wide_faddeeva(value_z::Number)
     guard_bits = ceil(Int, radius_squared / log(BigFloat(2))) + 64
     return setprecision(BigFloat, target_precision + guard_bits) do
         local_z = _faddeeva_widen_bigfloat(value_z)
-        exp(-local_z * local_z) *
+        # On either axis the Gaussian is real, but a transverse seed
+        # rotates it. Retain the exponential factor on that tangent.
+        _transition_exp(-local_z * local_z) *
             (one(local_z) - _null_wide_erf_series(-im * local_z))
     end
 end

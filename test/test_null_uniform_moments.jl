@@ -615,3 +615,18 @@ const NULL_ALLOC_BASE = ComplexF64[1.0, 0.2, -0.05]
         @test @allocated(_shifted_null_allocation_probe()) <= 1024
     end
 end
+
+@testset "Gaussian phase derivatives on the coordinate axes" begin
+    # The Gaussian phase vanishes at these points. Its derivative need
+    # not vanish, including in the lower-half-plane continuation.
+    for z in (4.0 + 0im, 4.0im, -4.0im, -20.0im)
+        ref = _null_oracle_moment_derivative(z, 0)
+        for v in (1.0, 1.0im)
+            slope = ForwardDiff.derivative(t -> only(faddeeva_moments(z + t*v, 0)), 0.0)
+            @test slope ≈ v*ref rtol=8eps()
+        end
+    end
+    z = -20.0im
+    slope = ForwardDiff.derivative(t -> UTDKernels.NullUniform.moment_asymptotic(z + t, 0), 0.0)
+    @test slope ≈ _null_oracle_moment_derivative(z, 0) rtol=8eps()
+end

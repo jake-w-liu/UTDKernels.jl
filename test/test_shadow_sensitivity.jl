@@ -698,3 +698,11 @@ include("support/shadow_sensitivity_oracle.jl")
         @test @allocated(_shadow_halfplane_allocation_probe()) == 0
     end
 end
+
+@testset "Shadow kernel phase on the diagonal" begin
+    z = 1.0 + 1.0im
+    for v in (1.0, 1.0im)
+        slope = ForwardDiff.derivative(t -> shadow_sensitivity_kernel(z + t*v), 0.0)
+        @test slope ≈ -2im*z*v*shadow_sensitivity_kernel(z) rtol=8eps()
+    end
+end

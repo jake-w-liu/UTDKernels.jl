@@ -11,7 +11,7 @@ UTDKernels = {path = ".."}
 [compat]
 CSV = "1"
 DataFrames = "1"
-ForwardDiff = "0.10, 1"
+ForwardDiff = "1.5.1"
 SpecialFunctions = "2"
 UTDKernels = "0.5"
 julia = "1.12"

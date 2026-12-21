@@ -2,7 +2,7 @@
 
 julia_version = "1.13.5"
 manifest_format = "2.1"
-project_hash = "e9a6d6385c0d8bc115dc0375c4696cd170ad40a8"
+project_hash = "cc375fb4e62c89269e5e148b6ae598fa353105c2"
 
 [[deps.AliasTables]]
 deps = ["PtrArrays", "Random"]
@@ -1099,7 +1099,7 @@ version = "0.11.3"
 deps = ["FastGaussQuadrature", "LinearAlgebra", "QuadGK", "SpecialFunctions"]
 path = ".."
 uuid = "970fd46b-db34-494d-92d6-28101d6e9662"
-version = "0.5.21"
+version = "0.5.22"
 weakdeps = ["ForwardDiff"]
 
     [deps.UTDKernels.extensions]

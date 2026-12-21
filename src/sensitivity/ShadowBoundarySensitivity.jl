@@ -191,7 +191,7 @@ function _shadow_canonical_kernel_wide(
     ) do
         wide_coordinate = _faddeeva_widen_bigfloat(coordinate)
         cispi(BigFloat(0.25)) *
-        exp(-im * wide_coordinate * wide_coordinate) / sqrt(BigFloat(pi))
+        _transition_exp(-im * wide_coordinate * wide_coordinate) / sqrt(BigFloat(pi))
     end
 end
 

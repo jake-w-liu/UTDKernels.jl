@@ -24,7 +24,7 @@ UTDKernels = {path = ".."}
 [compat]
 CSV = "1"
 FastGaussQuadrature = "1"
-ForwardDiff = "1"
+ForwardDiff = "1.5.1"
 JSON = "1"
 QuadGK = "2"
 SpecialFunctions = "2"

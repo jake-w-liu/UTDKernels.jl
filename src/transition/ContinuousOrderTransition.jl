@@ -249,7 +249,7 @@ function _continuous_exp_expm1_product(
             converted::V = convert(
                 V,
                 exp(_faddeeva_widen_bigfloat(log_magnitude)) *
-                (exp(wide_delta) - one(wide_delta)),
+                (_transition_exp(wide_delta) - one(wide_delta)),
             )
             _number_isfinite(converted) || throw(DomainError(
                 converted,
@@ -268,7 +268,7 @@ end
 
 function _continuous_expm1(value::Number, ::Type{R}) where {R<:AbstractFloat}
     magnitude = convert(R, float(_primal_value(abs(value))))
-    magnitude > R(0.5) && return exp(value) - one(value)
+    magnitude > R(0.5) && return _transition_exp(value) - one(value)
     term = value
     total = value
     @inbounds for order in 2:64
@@ -987,7 +987,7 @@ function continuous_order_transition(
         return one(C)
     end
     if order == one(R)
-        if _number_contains_ad(coordinate) && iszero(imag(coordinate))
+        if _number_contains_ad(coordinate) && _scalar_exact_zero(imag(coordinate))
             exact_real = _continuous_exact_unit_real_wide(
                 real(coordinate), R; scaled=false,
             )

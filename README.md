@@ -4,7 +4,8 @@ Julia kernels for uniform geometrical theory of diffraction, with explicit
 branch conventions, stable boundary limits and ForwardDiff support.
 
 Requires Julia 1.12 or newer. The CI matrix targets Julia 1.12 and the latest
-stable Julia on Linux, macOS and Windows.
+stable Julia on Linux, macOS and Windows. For automatic differentiation,
+use ForwardDiff 1.5.1 or a later 1.x release.
 
 ## Install
 

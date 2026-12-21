@@ -2,7 +2,7 @@
 
 julia_version = "1.13.5"
 manifest_format = "2.1"
-project_hash = "a21f76365025a5e58aef797bfd4a66233a0414fa"
+project_hash = "bed214d834ea5d60728e238a82a084cfc2a55f06"
 
 [[deps.ArgTools]]
 uuid = "0dad84c5-d112-42e6-8d28-ef12dabb789f"
@@ -530,7 +530,7 @@ version = "0.11.3"
 deps = ["FastGaussQuadrature", "LinearAlgebra", "QuadGK", "SpecialFunctions"]
 path = ".."
 uuid = "970fd46b-db34-494d-92d6-28101d6e9662"
-version = "0.5.21"
+version = "0.5.22"
 weakdeps = ["ForwardDiff"]
 
     [deps.UTDKernels.extensions]
