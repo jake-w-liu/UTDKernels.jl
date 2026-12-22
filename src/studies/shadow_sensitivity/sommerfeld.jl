@@ -143,7 +143,7 @@ end
 
 """Smooth C-infinity receiver window of radius `radius` about `center`."""
 receiver_window(s::Real, center::Real, radius::Real) =
-    bump_asymmetric(float(s) - float(center); radius=radius, alpha=0.0)
+    bump_asymmetric(float(s) - float(center); radius=radius, alpha=zero(radius))
 
 @inline _receiver_isfinite(value::Number) = UTDKernels._number_isfinite(value)
 @inline _receiver_isfinite(value::AbstractArray{<:Number}) = all(UTDKernels._number_isfinite,value)
@@ -229,8 +229,9 @@ function _remainder_integral(kappa, p, center, radius, factor, npanels)
     pf = float(p)
     lo = float(center) - radius
     hi = float(center) + radius
-    gp(s) = sqrt(2.0) * cos((s + pf) / 2)
-    vp(s) = sin((s + pf) / 2) / sqrt(2.0)
+    root2 = sqrt(oftype(kap + zero(pf) + zero(lo), 2))
+    gp(s) = root2 * cos((s + pf) / 2)
+    vp(s) = sin((s + pf) / 2) / root2
     return _gl_panels(lo, hi, npanels, 12) do s
         Lkp = -sqrt(kap) * vp(s) * canonical_kernel(sqrt(kap) * gp(s))
         osc = UTDKernels._cis_product(kap, -2sin(s)*sin(pf))
@@ -347,8 +348,9 @@ function _transition_action(kappa, p, center, radius, kernel_density,
     # and can silently omit their transition contribution.
     return _gl_panels(float(center)-R, float(center)+R, npanels, 12) do s
         angle = (s-pf)/2
-        g = sqrt(2.0)*cos(angle)
-        velocity = sin(angle)/sqrt(2.0)
+        root2 = sqrt(oftype(angle + zero(kap), 2))
+        g = root2*cos(angle)
+        velocity = sin(angle)/root2
         testfun(s)*sqrt(kap)*velocity*kernel_density(sqrt(kap)*g)
     end
 end
@@ -366,7 +368,7 @@ function field_transition_action(kappa::Real, p::Real, center::Real,
                                  kernel::Symbol=:canonical,
                                  npanels::Integer=default_receiver_panels(kappa))
     density = kernel === :canonical ? canonical_kernel :
-              kernel === :gaussian ? (y -> exp(-y^2) / sqrt(pi)) :
+              kernel === :gaussian ? (y -> exp(-y^2) / sqrt(oftype(y, π))) :
               throw(ArgumentError("kernel must be :canonical or :gaussian"))
     return _transition_action(kappa, p, center, radius, density,
                               s -> receiver_window(s, center, radius), npanels)
@@ -385,7 +387,7 @@ function misfit_transition_action(kappa::Real, p::Real, center::Real,
                                   npanels::Integer=default_receiver_panels(kappa))
     kap = _validate_positive(kappa, "kappa")
     density = kernel === :canonical ? canonical_kernel :
-              kernel === :gaussian ? (y -> exp(-y^2) / sqrt(pi)) :
+              kernel === :gaussian ? (y -> exp(-y^2) / sqrt(oftype(y, π))) :
               throw(ArgumentError("kernel must be :canonical or :gaussian"))
     return _transition_action(kappa, p, center, radius, density,
                               s -> receiver_window(s, center, radius) *
@@ -459,19 +461,9 @@ function _bell_partial(n::Integer, j::Integer, x)
     return total
 end
 
-# Switch jet W^{(j)}(0): W'(q) = K(q), K^{(n)}(q) has even part at 0.
-function _switch_jet(j::Integer)
-    j == 0 && return 0.5 + 0im
-    isodd(j) || return 0.0 + 0im
-    half = div(j - 1, 2)
-    return exp(im * π / 4) / sqrt(π) * factorial(j - 1) * (-im)^half /
-           factorial(half)
-end
-
 # Jets W^{(j)}(q), j = 0..rmax, at an arbitrary real argument.  W' = K and
 # K' = -2 i q K, so K^{(n+1)} = -2i (q K^{(n)} + n K^{(n-1)}): a two-term
-# recurrence seeded by _branch_switch and canonical_kernel.  At q = 0 the
-# values coincide with _switch_jet.
+# recurrence seeded by _branch_switch and canonical_kernel.
 function _switch_jets_at(rmax::Integer, q::Real)
     out = [_branch_switch(q)]
     rmax >= 1 || return out
@@ -512,13 +504,15 @@ function sommerfeld_branch_jets(rmax::Integer, kappa::Real,
     gv = [sqrt(2.0) * (0.5)^n *
           cos((float(sstar) + branch_sign * float(p)) / 2 + n * π / 2)
           for n in 1:max(rmax, 1)]
-    out = [wj[1]]
+    # Retain wide Bell polynomial intermediates and round each completed jet.
+    C = typeof(complex(kap + zero(float(p)) + zero(float(sstar))))
+    out = C[wj[1]]
     for r in 1:rmax
         val = 0.0 + 0im
         for j in 1:r
             val += wj[j + 1] * kap^(j / 2) * _bell_partial(r, j, gv)
         end
-        push!(out, val)
+        push!(out, _finite_result(convert(C, val), "Sommerfeld branch jet"))
     end
     return out
 end
@@ -557,17 +551,19 @@ function misfit_local_jets(kappa::Real, p::Real, center::Real, radius::Real)
     kap = _validate_positive(kappa, "kappa")
     R = _check_window(center, radius)
     _validate_finite(p,"p")
-    sstar = sommerfeld_boundary(p)
-    pf = float(p)
-    wd = _window_jets(sstar, center, R)
-    C=typeof(complex(first(wd)+zero(kap)+zero(pf)))
+    C = typeof(complex(kap + p + center + R))
+    # The even minus-branch jets vanish at the boundary and large powers of
+    # kappa cancel. Resolve both in at least binary64 and round each jet once.
+    kap, pf, c, R = (kap, p, center, R) .+ 0.0
+    sstar = sommerfeld_boundary(pf)
+    wd = _window_jets(sstar, c, R)
     # Outside the compact receiver support the effective test is identically
     # zero, even when separated field jets would exceed the numeric range.
     all(UTDKernels._scalar_exact_zero,wd) && return fill(zero(C),length(wd))
     # At zero bearing the two Sommerfeld branches coincide and osc(s)==1,
     # hence D(s)==0 exactly. Preserve -window jets before separately growing
     # kappa powers can create Inf-Inf. A seeded p tape retains the general path.
-    UTDKernels._scalar_exact_zero(pf) && return [-complex(v+zero(kap)+zero(pf)) for v in wd]
+    UTDKernels._scalar_exact_zero(pf) && return [convert(C, -complex(v+zero(kap)+zero(pf))) for v in wd]
     Wm = sommerfeld_branch_jets(4, kap, -1, pf, sstar)
     Wp = sommerfeld_branch_jets(4, kap, +1, pf, sstar)
     os = _osc_jets(4, kap, pf, sstar)
@@ -590,7 +586,7 @@ function misfit_local_jets(kappa::Real, p::Real, center::Real, radius::Real)
         end
         push!(Fd, val)
     end
-    return [_finite_result(value,"misfit test jet") for value in Fd]
+    return [_finite_result(convert(C, value), "misfit test jet") for value in Fd]
 end
 
 """
@@ -612,7 +608,7 @@ end
 function _truncated_canonical(f0, d2, d4, kappa, order_M)
     1 <= order_M <= 3 || throw(ArgumentError("local jets support order_M in 1:3"))
     result = complex(f0)
-    order_M >= 2 && (result += (-im / 4) * (d2 / kappa))
+    order_M >= 2 && (result -= im * ((d2 / kappa) / 4))
     order_M >= 3 && (result -= ((d4 / kappa) / kappa) / 32)
     return _finite_result(result, "truncated canonical action")
 end
@@ -626,7 +622,7 @@ when `remainder` is supplied. `order_M = 1` is the Dirac limit.
 """
 function field_truncated_action(kappa::Real, p::Real, center::Real,
                                 radius::Real, order_M::Integer;
-                                remainder::Number=0.0)
+                                remainder::Number=0)
     kap = _validate_positive(kappa, "kappa")
     _validate_finite(remainder, "remainder")
     jets = window_composed_jets(p, center, radius)
@@ -644,7 +640,7 @@ at the boundary point `sstar = p + pi`, plus the smooth remainder when
 """
 function misfit_truncated_action(kappa::Real, p::Real, center::Real,
                                  radius::Real, order_M::Integer;
-                                 remainder::Number=0.0)
+                                 remainder::Number=0)
     kap = _validate_positive(kappa, "kappa")
     _validate_finite(remainder, "remainder")
     Fd = misfit_local_jets(kap, p, center, radius)

@@ -15,11 +15,11 @@ function _erf_series(z::Complex{BigFloat})
 end
 
 function _moment_asymptotic_big(
-    z::Complex{BigFloat},
+    z::Complex,
     m::Integer;
     max_terms::Integer=max(120, 2 * precision(BigFloat)),
 )
-    iszero(z) && throw(ArgumentError("large-z asymptotic is undefined at z=0"))
+    UTDKernels._primal_iszero(abs2(z)) && throw(ArgumentError("large-z asymptotic is undefined at z=0"))
     max_terms >= 1 || throw(ArgumentError("max_terms must be positive"))
     initial_m = m
     total = zero(z)
@@ -34,7 +34,7 @@ function _moment_asymptotic_big(
         if !iszero(mu)
             term = im * mu * power / BigFloat(π)
             total += term
-            mag = abs(term)
+            mag = UTDKernels._primal_value(abs(term))
             nonzero_terms += 1
             if mag < best_mag
                 best_mag = mag
@@ -46,7 +46,7 @@ function _moment_asymptotic_big(
         mm += 1
         power *= inv_z
     end
-    if imag(z) < 0
+    if UTDKernels._primal_value(imag(z)) < 0
         best += 2 * z^initial_m * exp(-z * z)
     end
     return best
@@ -80,6 +80,23 @@ function _faddeeva_big(zz::Complex{BigFloat}, target_precision::Int)
     )
 end
 
+# The high-precision oracle supplies the value. Its derivatives follow
+# w′(z) = 2i/√π − 2z w(z). At AD depth d, δ^(d+1) vanishes identically.
+function _faddeeva_big(z::Complex, bits::Int)
+    center = complex(UTDKernels._primal_value.(reim(z))...)
+    value = _faddeeva_big(center, bits)
+    increment = z - center
+    power = one(increment)
+    prior, coef = zero(value), value
+    for j in 1:UTDKernels._shadow_ad_depth(z)
+        forcing = j == 1 ? 2im / sqrt(BigFloat(π)) : zero(value)
+        prior, coef = coef, (forcing - 2 * (center*coef + prior)) / j
+        power *= increment
+        value += coef * power
+    end
+    return value
+end
+
 """
     faddeeva_hp(z; precision=384)
 
@@ -92,7 +109,7 @@ function faddeeva_hp(z::Number; precision::Integer=384)
     precision >= 64 || throw(ArgumentError("precision must be at least 64 bits"))
     isfinite(real(z)) && isfinite(imag(z)) || throw(ArgumentError("z must be finite"))
     return setprecision(BigFloat, precision) do
-        zz = Complex{BigFloat}(real(z), imag(z))
+        zz = UTDKernels._faddeeva_widen_bigfloat(complex(z))
         _faddeeva_big(zz, Int(precision))
     end
 end
@@ -107,7 +124,7 @@ function hp_moment(z::Number, m::Integer; precision::Integer=384)
     precision >= 64 || throw(ArgumentError("precision must be at least 64 bits"))
     isfinite(real(z)) && isfinite(imag(z)) || throw(ArgumentError("z must be finite"))
     return setprecision(BigFloat, precision) do
-        zz = Complex{BigFloat}(real(z), imag(z))
+        zz = UTDKernels._faddeeva_widen_bigfloat(complex(z))
         value = _faddeeva_big(zz, Int(precision))
         @inbounds for j in 0:(m - 1)
             mu = gaussian_moment(j, BigFloat)
@@ -127,7 +144,7 @@ function hp_moment_asymptotic(z::Number, m::Integer; precision::Integer=384)
     precision >= 64 || throw(ArgumentError("precision must be at least 64 bits"))
     isfinite(real(z)) && isfinite(imag(z)) || throw(ArgumentError("z must be finite"))
     return setprecision(BigFloat, precision) do
-        zz = Complex{BigFloat}(real(z), imag(z))
+        zz = UTDKernels._faddeeva_widen_bigfloat(complex(z))
         return _moment_asymptotic_big(zz, m)
     end
 end
@@ -157,8 +174,8 @@ function direct_moment(z::Number, m::Integer; rtol=1e-14, atol=1e-14)
     f = t -> (t^m) * exp(-t * t) / (zz - t)
     val, err = quadgk(f, -Inf, 0.0, Inf; rtol=rf, atol=π * af)
     result = (im / π) * val
-    estimated_error = Float64(err) / π
-    target = max(af, rf * abs(result))
+    estimated_error = Float64(UTDKernels._primal_value(err)) / π
+    target = max(af, rf * UTDKernels._primal_value(abs(result)))
     estimated_error <= target || throw(DomainError(
         estimated_error, "direct moment quadrature did not meet its requested tolerance"))
     return result
@@ -180,15 +197,15 @@ function hp_direct_moment(z::Number, m::Integer; precision::Integer=256,
         throw(ArgumentError("atol must be finite and nonnegative"))
     rtol > 0 || atol > 0 || throw(ArgumentError("rtol and atol cannot both be zero"))
     return setprecision(BigFloat, precision) do
-        zz = Complex{BigFloat}(real(z), imag(z))
+        zz = UTDKernels._faddeeva_widen_bigfloat(complex(z))
         f = t -> (t^m) * exp(-t * t) / (zz - t)
         rb = BigFloat(rtol)
         ab = BigFloat(atol)
         val, err = quadgk(f, BigFloat(-Inf), BigFloat(0), BigFloat(Inf);
                           rtol=rb, atol=BigFloat(π) * ab)
         result = (im / BigFloat(π)) * val
-        estimated_error = err / BigFloat(π)
-        target = max(ab, rb * abs(result))
+        estimated_error = UTDKernels._primal_value(err) / BigFloat(π)
+        target = max(ab, rb * UTDKernels._primal_value(abs(result)))
         estimated_error <= target || throw(DomainError(
             estimated_error,
             "high-precision direct moment quadrature did not meet its requested tolerance"))

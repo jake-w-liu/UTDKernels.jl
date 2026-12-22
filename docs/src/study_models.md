@@ -59,8 +59,21 @@ reference functions provide that validation capability without silent demotion.
 Principal scalar FaceEdge coefficient pairs, NullUniform models and moment
 fields, and Sommerfeld fields and derivatives retain promoted Float32 or
 Float64 inputs, including supported ForwardDiff seeds. Mixed inputs promote.
-Validation quadratures, independent comparators and geometry factories retain
-their documented Julia promotion behavior.
+The real-line and steepest-descent reference integrals and the adaptive
+Fourier checks use at least binary64 arithmetic for their error targets.
+The high-precision oracles keep the requested BigFloat precision. Both
+paths accept single-precision input and retain its continuous derivatives.
+
+At a half-plane transition, pair `half_weight=true` in `wedge_go` with
+`pv_tol=0` in `wedge_diffracted_model` for the symmetric limit. With
+strict visibility the diffracted term carries the whole boundary value.
+On either side, combine the opposite saddles before dividing by the
+distance to a pole. The soft separated slopes cancel analytically.
+The hard separated slope is singular at the pole.
+
+The eigenfunction reference differentiates a moving wedge opening
+through the Bessel order using [Schläfli’s integral](https://dlmf.nist.gov/10.9.E6).
+The decision to retain a series term uses its primal magnitude.
 
 Real first-order and nested ForwardDiff shadow switch/kernel calls use analytic
 chain rules for binary32/binary64 tapes. Per-coefficient range and cancellation

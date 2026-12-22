@@ -103,11 +103,3 @@ function _cached_gauss_legendre_rule(
         unlock(_GL_CACHE_LOCK)
     end
 end
-
-function _copy_gauss_legendre_rule(
-    order::Integer;
-    maximum_order::Integer=_MAX_SHARED_GAUSS_LEGENDRE_ORDER,
-)
-    nodes, weights = _cached_gauss_legendre_rule(order; maximum_order)
-    return copy(nodes), copy(weights)
-end

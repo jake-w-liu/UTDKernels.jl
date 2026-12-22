@@ -35,6 +35,7 @@ export factored_null_coefficients
 
 const DEFAULT_SWITCH = 10.0
 const DEFAULT_TAIL = (0.35, -0.15, 0.08)
+_default_tail(k, lambda) = oftype.(float(k) + zero(float(real(lambda))), DEFAULT_TAIL)
 
 # Gauss--Hermite order of the independent quadrature reference. For a pole at
 # distance Im(z) from the real axis the rule error decays roughly like
@@ -165,7 +166,7 @@ is near, but not exactly at, `t = -Λ/√k`.  For an amplitude whose moving
 zero is exact at that coordinate use [`factored_null_coefficients`](@ref).
 """
 function joint_null_coefficients(k::Real, Lambda::Number;
-                                 tail::Tuple=DEFAULT_TAIL)
+                                 tail::Tuple=_default_tail(k, Lambda))
     kf = _positive_real(k, "k")
     lambda = _as_complex(Lambda, "Lambda")
     kf += zero(real(lambda))
@@ -189,7 +190,7 @@ default `b = (0.35, -0.15, 0.08)` the amplitude is a quartic and the
 five-moment hierarchy is a finite identity.
 """
 function factored_null_coefficients(k::Real, Lambda::Number;
-                                    b::Tuple=(0.35, -0.15, 0.08))
+                                    b::Tuple=_default_tail(k, Lambda))
     kf = _positive_real(k, "k")
     lambda = _as_complex(Lambda, "Lambda")
     kf += zero(real(lambda))
@@ -230,11 +231,17 @@ end
 Relative residual against a scale that remains finite at a field null.
 """
 function scale_normalized_error(approx::Number, exact::Number, scale::Number)
-    floor = 10 * eps(Float64)
     approx_value = _as_complex(approx, "approx")
     exact_value = _as_complex(exact, "exact")
     scale_value = _as_complex(scale, "scale")
-    return abs(approx_value - exact_value) / max(abs(scale_value), floor)
+    # The difference can overflow binary32 even for a small relative error.
+    # Keep the same null floor and round only the completed ratio.
+    R = promote_type(Float32, typeof(real(approx_value)), typeof(real(exact_value)),
+                     typeof(real(scale_value)))
+    W = Complex{promote_type(R, Float64)}
+    error = UTDKernels._normalized_difference(W(approx_value), W(exact_value),
+                                             W(scale_value), 10eps(Float64))
+    return convert(R, error)
 end
 
 include("../../validation/NullUniformReferences.jl")
@@ -248,27 +255,26 @@ finite samples.
 """
 function fitted_log_slope(x, y)
     length(x) == length(y) || throw(ArgumentError("x and y lengths must match"))
-    xx = Float64[]
-    yy = Float64[]
+    # Online centered products avoid materializing two log vectors. Only
+    # sample selection is discrete, including when a sample is active.
+    mx = my = num = den = 0.0
+    count = 0
+    result_type = Float32
     for (a, b) in zip(x, y)
-        if isfinite(a) && isfinite(b) && a > 0 && b > 0
-            push!(xx, Float64(log10(a)))
-            push!(yy, Float64(log10(b)))
-        end
+        p, q = UTDKernels._primal_value.((a, b))
+        isfinite(p) && isfinite(q) && p > 0 && q > 0 || continue
+        result_type = promote_type(result_type, typeof(float(a)), typeof(float(b)))
+        u, v = log10(a + 0.0), log10(b + 0.0)
+        count += 1
+        dx = u - mx
+        mx += dx / count
+        my += (v - my) / count
+        num += dx * (v - my)
+        den += dx * (u - mx)
     end
-    length(xx) < 2 &&
-        throw(ArgumentError("at least two positive finite samples are required"))
-    mx = sum(xx) / length(xx)
-    my = sum(yy) / length(yy)
-    num = 0.0
-    den = 0.0
-    @inbounds for i in eachindex(xx)
-        dx = xx[i] - mx
-        num += dx * (yy[i] - my)
-        den += dx * dx
-    end
-    den > 0 || throw(ArgumentError("x samples must not all be equal"))
-    return num / den
+    count >= 2 || throw(ArgumentError("at least two positive finite samples are required"))
+    UTDKernels._primal_value(den) > 0 || throw(ArgumentError("x samples must not all be equal"))
+    return result_type(num / den)
 end
 
 """

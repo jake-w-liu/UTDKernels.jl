@@ -14,7 +14,6 @@ const _CONTINUOUS_DEFAULT_ATOL = 0.0
 const _CONTINUOUS_DEFAULT_MAXEVALS = 1_000_000
 const _CONTINUOUS_MAXEVALS = 10_000_000
 const _CONTINUOUS_MOMENT_MAX_ORDER = 64
-const _CONTINUOUS_UTD_MAX_ORDER = 4096
 const _CONTINUOUS_RANGE_MARGIN = 16
 const _CONTINUOUS_MAX_HIERARCHY_RECOVERY_BITS = 4096
 
@@ -24,9 +23,8 @@ const _CONTINUOUS_MAX_HIERARCHY_RECOVERY_BITS = 4096
     )
     input_type = promote_type((typeof(float(value)) for value in values)...)
     input_type === primal_type || throw(ArgumentError(
-        "automatic differentiation of continuous order or physical scales is " *
-        "not supported; differentiate the canonical coordinate or use the " *
-        "order-sensitivity identity",
+        "automatic differentiation supports the canonical coordinate and " *
+        "first derivatives in the continuous order, but not physical scales",
     ))
     primal_type === BigFloat && throw(ArgumentError(
         "continuous-order production APIs do not expose a BigFloat path; " *
@@ -281,31 +279,22 @@ function _continuous_expm1(value::Number, ::Type{R}) where {R<:AbstractFloat}
     return total
 end
 
+# Laplace estimate of the transition about the peak of its integrand in log(u).
 @inline function _continuous_expected_magnitude(
     order::R,
     real_coordinate::R,
-    real_shift::R,
-    logarithmic_weight::Bool,
-    centered_real::Val{C}=Val(false),
-) where {R<:AbstractFloat,C}
-    log_estimate = if real_coordinate <= -one(R)
-        loggamma((order + one(R)) / 2) - log(sqrt(_typed_pi(zero(R)))) -
-        order * log(-real_coordinate) + real_shift
-    elseif real_coordinate >= one(R)
-        log(R(2) * sqrt(_typed_pi(zero(R)))) - loggamma(order / 2) +
-        (order - one(R)) * log(real_coordinate) +
-        (C ? zero(R) : real_coordinate^2 + real_shift)
-    else
-        real_shift
-    end
-    if logarithmic_weight
-        log_estimate += log(max(
-            one(R), abs(digamma(order / 2)) + log1p(abs(real_coordinate)),
-        ))
-    end
-    log_estimate >= log(floatmax(R)) && return floatmax(R)
-    log_estimate <= log(nextfloat(zero(R))) && return nextfloat(zero(R))
-    return exp(log_estimate)
+    centered_real::Val,
+) where {R<:AbstractFloat}
+    radial = hypot(real_coordinate, sqrt(2order))
+    peak = real_coordinate >= zero(R) ? (real_coordinate + radial) / 2 :
+           order / (radial - real_coordinate)
+    log_estimate = log(R(2)) - loggamma(order / 2) + order * log(peak) +
+                   _continuous_real_exponent(
+                       peak, real_coordinate, centered_real,
+                   ) + log(2 * _typed_pi(zero(R)) / (2peak^2 + order)) / 2
+    return exp(clamp(
+        log_estimate, log(nextfloat(zero(R))), prevfloat(log(floatmax(R))),
+    ))
 end
 
 @inline function _continuous_real_exponent(
@@ -380,7 +369,8 @@ function _continuous_certify(
         value, "$context produced a non-finite result",
     ))
     value_scale = convert(R, _continuous_quad_norm(value))
-    tolerance = max(atol, rtol * value_scale)
+    # A subnormal result is resolved only to the spacing of its type.
+    tolerance = max(atol, rtol * value_scale, 32 * nextfloat(zero(R)))
     (isfinite(estimated_error) && estimated_error <= tolerance) ||
         throw(DomainError(
             estimated_error,
@@ -594,9 +584,11 @@ function _continuous_integral(
     end
 
     expected_magnitude = _continuous_expected_magnitude(
-        order, real_coordinate, convert(R, _primal_value(real_shift)), L,
-        centered_real,
+        order, real_coordinate, centered_real,
     )
+    # The logarithmic weight changes sign, so its integral is certified
+    # against the transition itself.
+    L && (atol = max(atol, rtol * expected_magnitude))
     local_rtol = max(rtol / (L ? R(32) : R(16)), 8eps(R))
     final_piece_atol = max(
         atol / R(4),
@@ -772,31 +764,16 @@ function _continuous_integral_wide_ad(
             wide_coordinate = _faddeeva_widen_bigfloat(coordinate)
             quadrature_bits = min(140, 2precision(R) + 34)
             quadrature_tolerance = BigFloat(2)^(-quadrature_bits)
-            if scaled
-                _continuous_integral(
-                    wide_order, wide_coordinate;
-                    rtol=quadrature_tolerance,
-                    atol=zero(BigFloat),
-                    maxevals=maxevals,
-                    real_shift=-(real(wide_coordinate)^2),
-                    centered_real=Val(true),
-                )
-            elseif logarithmic_weight
-                _continuous_integral(
-                    wide_order, wide_coordinate;
-                    rtol=quadrature_tolerance,
-                    atol=zero(BigFloat),
-                    maxevals=maxevals,
-                    logarithmic_weight=Val(true),
-                )
-            else
-                _continuous_integral(
-                    wide_order, wide_coordinate;
-                    rtol=quadrature_tolerance,
-                    atol=zero(BigFloat),
-                    maxevals=maxevals,
-                )
-            end
+            _continuous_integral(
+                wide_order, wide_coordinate;
+                rtol=quadrature_tolerance,
+                atol=zero(BigFloat),
+                maxevals=maxevals,
+                real_shift=scaled ? -(real(wide_coordinate)^2) :
+                           zero(real(wide_coordinate)),
+                logarithmic_weight=Val(logarithmic_weight),
+                centered_real=Val(scaled),
+            )
         end
         converted::C = convert(C, wide_result)
         _number_isfinite(converted) || throw(DomainError(
@@ -966,9 +943,9 @@ backend; exact coalescence returns one.
 Binary16 inputs are widened to binary32. Binary32 and binary64 inputs preserve
 their promoted complex type. First coordinate derivatives are supported on the
 general quadrature path; nested coordinate differentiation is limited to exact
-closed members. Differentiation with respect to `mu` is available through the
-paper's explicit order-sensitivity identity. BigFloat is reserved for
-independent oracles.
+closed members. ForwardDiff also gives the first derivative in `mu`, from the
+logarithmic moment of the same integral. BigFloat is reserved for independent
+oracles.
 """
 function continuous_order_transition(
     mu::Real,
@@ -1035,7 +1012,9 @@ function continuous_order_transition(
     isconcretetype(coordinate_type) || throw(ArgumentError(
         "continuous-order coordinate arrays require a concrete element type",
     ))
-    _, _, R = _continuous_transition_values(mu, zero(coordinate_type))
+    _, _, R = _continuous_transition_values(
+        _primal_value(mu), zero(coordinate_type),
+    )
     _continuous_tolerances(rtol, atol, R)
     _continuous_maxevals(maxevals)
     return map(
@@ -1155,7 +1134,9 @@ function scaled_continuous_order_transition(
         "scaled continuous-order coordinate arrays require a concrete " *
         "element type",
     ))
-    _, _, R = _continuous_transition_values(mu, zero(coordinate_type))
+    _, _, R = _continuous_transition_values(
+        _primal_value(mu), zero(coordinate_type),
+    )
     _continuous_tolerances(rtol, atol, R)
     _continuous_maxevals(maxevals)
     return map(
@@ -1166,122 +1147,20 @@ function scaled_continuous_order_transition(
     )
 end
 
-function _continuous_order_coordinate_derivative(mu::Real, zeta::Number)
-    order, coordinate, R = _continuous_transition_values(mu, zeta)
-    logarithmic_ratio = log(R(2)) + loggamma((order + one(R)) / 2) -
-                        loggamma(order / 2)
-    adjacent = continuous_order_transition(order + one(R), coordinate)
-    return _continuous_rescale_value(
-        adjacent, logarithmic_ratio,
-        "continuous-order coordinate derivative",
-    )
-end
-
-function _continuous_order_second_coordinate_derivative(mu::Real, zeta::Number)
-    order, coordinate, _ = _continuous_transition_values(mu, zeta)
-    value = continuous_order_transition(order, coordinate)
-    derivative = _continuous_order_coordinate_derivative(order, coordinate)
-    result = 2coordinate * derivative + 2order * value
-    _number_isfinite(result) || throw(DomainError(
-        result, "continuous-order second coordinate derivative is non-finite",
-    ))
-    return result
-end
-
-function _continuous_order_recurrence(mu::Real, zeta::Number)
-    order, coordinate, R = _continuous_transition_values(mu, zeta)
-    value = continuous_order_transition(order, coordinate)
-    adjacent = continuous_order_transition(order + one(R), coordinate)
-    logarithmic_ratio = loggamma((order + one(R)) / 2) - loggamma(order / 2)
-    coefficient = 2coordinate * exp(logarithmic_ratio) / order
-    result = value + coefficient * adjacent
-    _number_isfinite(result) || throw(DomainError(
-        result, "continuous-order recurrence result is non-finite",
-    ))
-    return result
-end
-
-function _continuous_order_parameter_derivative_endpoint(
-    order::R,
-    coordinate::Complex{T};
-    rtol::R,
-    atol::R,
-    maxevals::Int,
-)::Complex{T} where {R<:AbstractFloat,T<:Real}
-    real_coordinate = convert(R, _primal_value(real(coordinate)))
-    scale = max(one(R), -2real_coordinate)
-    inverse_scale = inv(scale)
-    inverse_order = inv(order)
-    log_scale = log(scale)
-    near = function (x::R)
-        iszero(x) && return zero(coordinate)
-        u = exp(log(x) * inverse_order) * inverse_scale
-        logarithm = log(x) * inverse_order - log_scale
-        return logarithm * exp(-u^2 + 2coordinate * u) / order
-    end
-    tail = function (scaled_u::R)
-        isfinite(scaled_u) || return zero(coordinate)
-        u = scaled_u * inverse_scale
-        return (log(scaled_u) - log_scale) *
-               exp((order - one(R)) * log(scaled_u) - u^2 + 2coordinate * u)
-    end
-    local_rtol = max(rtol / R(8), 8eps(R))
-    local_atol = max(R(2e-15), 16eps(R))
-    first, first_error = quadgk(
-        near, zero(R), one(R);
-        rtol=local_rtol, atol=local_atol, maxevals=maxevals,
-        norm=_continuous_quad_norm, order=15,
-    )
-    tail_mode = scale * _continuous_tail_mode(order, real_coordinate)
-    if tail_mode > one(R) && isfinite(tail_mode)
-        rest, rest_error = quadgk(
-            tail, one(R), tail_mode, R(Inf);
-            rtol=local_rtol, atol=local_atol, maxevals=maxevals,
-            norm=_continuous_quad_norm, order=15,
-        )
-    else
-        rest, rest_error = quadgk(
-            tail, one(R), R(Inf);
-            rtol=local_rtol, atol=local_atol, maxevals=maxevals,
-            norm=_continuous_quad_norm, order=15,
-        )
-    end
-    log_normalization = log(R(2)) - loggamma(order / 2) - order * log_scale
-    logarithmic_moment = _continuous_rescale_value(
-        first + rest, log_normalization,
-        "continuous-order logarithmic endpoint moment",
-    )
-    value = continuous_order_transition(
-        order, coordinate; rtol=rtol, atol=atol, maxevals=maxevals,
-    )
-    digamma_factor = digamma(order / 2) / 2
-    result = logarithmic_moment - digamma_factor * value
-    quadrature_error = _continuous_rescale_error(
-        first_error + rest_error, log_normalization,
-    )
-    value_error = abs(digamma_factor) * max(
-        atol,
-        rtol * convert(R, float(_primal_value(abs(value)))),
-    )
-    return _continuous_certify(
-        result, quadrature_error + value_error, rtol, atol,
-        "continuous-order parameter derivative",
-    )
-end
-
+# Derivative of the transition with respect to its order. With `scaled` the
+# result carries exp(-zeta^2) for a real coordinate, inside the integral.
 function _continuous_order_parameter_derivative(
     mu::Real,
     zeta::Number;
     rtol::Union{Nothing,Real}=nothing,
     atol::Union{Nothing,Real}=nothing,
     maxevals::Integer=_CONTINUOUS_DEFAULT_MAXEVALS,
+    scaled::Bool=false,
 )
     order, coordinate, R = _continuous_transition_values(mu, zeta)
     _continuous_log_normalizer(order, "continuous order mu")
-    derivative_atol = atol === nothing ?
-                      max(R(2e-14), 64eps(R)) : atol
     relative_tolerance, absolute_tolerance =
-        _continuous_tolerances(rtol, derivative_atol, R)
+        _continuous_tolerances(rtol, atol, R)
     evaluation_limit = _continuous_maxevals(maxevals)
     evaluation_limit >= 127 || throw(ArgumentError(
         "continuous-order parameter derivatives require maxevals >= 127",
@@ -1316,199 +1195,28 @@ function _continuous_order_parameter_derivative(
         "nested coordinate differentiation of order sensitivity is supported " *
         "only at exact coalescence",
     ))
-    real_coordinate = convert(R, _primal_value(real(coordinate)))
-    if real_coordinate <= R(-8)
-        if _number_contains_ad(coordinate) &&
-           _continuous_quad_norm(coordinate) > sqrt(floatmax(R))
-            return _continuous_integral_wide_ad(
-                order, coordinate, evaluation_limit;
-                logarithmic_weight=true,
-            )
-        end
-        return _continuous_order_parameter_derivative_endpoint(
-            order, coordinate;
-            rtol=relative_tolerance,
-            atol=absolute_tolerance,
-            maxevals=evaluation_limit,
+    if _number_contains_ad(coordinate) &&
+       _continuous_quad_norm(coordinate) > sqrt(floatmax(R))
+        return _continuous_integral_wide_ad(
+            order, coordinate, evaluation_limit;
+            scaled, logarithmic_weight=true,
         )
     end
+    scaled && return _continuous_integral(
+        order, coordinate;
+        rtol=relative_tolerance,
+        atol=absolute_tolerance,
+        maxevals=evaluation_limit,
+        real_shift=-(real(coordinate) * real(coordinate)),
+        logarithmic_weight=Val(true),
+        centered_real=Val(true),
+    )
     return _continuous_integral(
         order, coordinate;
         rtol=relative_tolerance,
         atol=absolute_tolerance,
         maxevals=evaluation_limit,
         logarithmic_weight=Val(true),
-    )
-end
-
-function _continuous_gamma_expectation(
-    order::R,
-    X::R;
-    rtol::R,
-    atol::R,
-    maxevals::Int,
-)::Complex{R} where {R<:AbstractFloat}
-    if R === Float32
-        wide_rtol = max(Float64(rtol) / 16, 2e-13)
-        wide_atol = Float64(atol) / 16
-        wide_value = _continuous_gamma_expectation(
-            Float64(order), Float64(X);
-            rtol=wide_rtol,
-            atol=wide_atol,
-            maxevals=maxevals,
-        )
-        value = ComplexF32(wide_value)
-        conversion_error = abs(ComplexF64(value) - wide_value)
-        tolerance = max(
-            Float64(atol), Float64(rtol) * abs(ComplexF64(value)),
-        )
-        conversion_error <= tolerance || throw(DomainError(
-            conversion_error,
-            "binary32 UTD-normalized transition cannot meet the requested " *
-            "tolerance after rounding",
-        ))
-        return value
-    end
-    log_normalizer = loggamma(order)
-    isfinite(log_normalizer) || throw(DomainError(
-        order, "UTD-normalized continuous order is outside the active range",
-    ))
-    local_rtol = max(rtol / R(2), 8eps(R))
-    local_atol = max(
-        atol / R(2), rtol / R(4), R(8) * nextfloat(zero(R)),
-    )
-    phase_denominator = 4X
-
-    if order >= R(32)
-        sigma = sqrt(order)
-        high_mode = order - one(R)
-        lower = -high_mode / sigma
-        integrand = function (t::R)
-            y = muladd(sigma, t, high_mode)
-            y <= zero(R) && return zero(Complex{R})
-            log_magnitude = (order - one(R)) * log(y) - y -
-                            log_normalizer + log(sigma)
-            _continuous_underflow(log_magnitude, R) && return zero(Complex{R})
-            return exp(log_magnitude) * cis(y^2 / phase_denominator)
-        end
-        if lower < R(-12)
-            value, estimated_error = quadgk(
-                integrand,
-                lower, R(-12), R(-8), R(-6), R(-4), R(-2), zero(R),
-                R(2), R(4), R(6), R(8), R(12), R(Inf);
-                rtol=local_rtol, atol=local_atol, maxevals=maxevals,
-            )
-        elseif lower < R(-8)
-            value, estimated_error = quadgk(
-                integrand,
-                lower, R(-8), R(-6), R(-4), R(-2), zero(R),
-                R(2), R(4), R(6), R(8), R(12), R(Inf);
-                rtol=local_rtol, atol=local_atol, maxevals=maxevals,
-            )
-        elseif lower < R(-6)
-            value, estimated_error = quadgk(
-                integrand,
-                lower, R(-6), R(-4), R(-2), zero(R),
-                R(2), R(4), R(6), R(8), R(12), R(Inf);
-                rtol=local_rtol, atol=local_atol, maxevals=maxevals,
-            )
-        else
-            value, estimated_error = quadgk(
-                integrand,
-                lower, R(-4), R(-2), zero(R),
-                R(2), R(4), R(6), R(8), R(12), R(Inf);
-                rtol=local_rtol, atol=local_atol, maxevals=maxevals,
-            )
-        end
-        return _continuous_certify(
-            value, estimated_error, rtol, atol,
-            "UTD-normalized continuous-order transition",
-        )
-    end
-
-    near = function (x::R)
-        iszero(x) && return zero(Complex{R})
-        y = exp(log(x) / order)
-        log_magnitude = -y - log_normalizer - log(order)
-        _continuous_underflow(log_magnitude, R) && return zero(Complex{R})
-        return exp(log_magnitude) * cis(y^2 / phase_denominator)
-    end
-    tail = function (y::R)
-        isfinite(y) || return zero(Complex{R})
-        log_magnitude = (order - one(R)) * log(y) - y - log_normalizer
-        _continuous_underflow(log_magnitude, R) && return zero(Complex{R})
-        return exp(log_magnitude) * cis(y^2 / phase_denominator)
-    end
-    near_value, near_error = quadgk(
-        near, zero(R), one(R);
-        rtol=local_rtol, atol=local_atol, maxevals=maxevals,
-    )
-    tail_mode = order - one(R)
-    if tail_mode > one(R)
-        tail_value, tail_error = quadgk(
-            tail, one(R), tail_mode, R(Inf);
-            rtol=local_rtol, atol=local_atol, maxevals=maxevals,
-        )
-    else
-        tail_value, tail_error = quadgk(
-            tail, one(R), R(Inf);
-            rtol=local_rtol, atol=local_atol, maxevals=maxevals,
-        )
-    end
-    value = near_value + tail_value
-    return _continuous_certify(
-        value, near_error + tail_error, rtol, atol,
-        "UTD-normalized continuous-order transition",
-    )
-end
-
-function _continuous_order_utd_transition(
-    mu::Real,
-    X::Real;
-    rtol::Union{Nothing,Real}=nothing,
-    atol::Union{Nothing,Real}=nothing,
-    maxevals::Integer=_CONTINUOUS_DEFAULT_MAXEVALS,
-)
-    R = _continuous_plain_real_type(mu, X)
-    order = convert(R, float(mu))
-    argument = convert(R, float(X))
-    (isfinite(order) && order > zero(R)) || throw(DomainError(
-        mu, "continuous order mu must be finite and positive",
-    ))
-    order <= R(_CONTINUOUS_UTD_MAX_ORDER) || throw(DomainError(
-        mu,
-        "UTD-normalized continuous order exceeds $_CONTINUOUS_UTD_MAX_ORDER",
-    ))
-    (isfinite(argument) && argument >= zero(R)) || throw(DomainError(
-        X, "UTD-normalized argument X must be finite and nonnegative",
-    ))
-    relative_tolerance, absolute_tolerance =
-        _continuous_tolerances(rtol, atol, R)
-    evaluation_limit = _continuous_maxevals(maxevals)
-    iszero(argument) && return zero(Complex{R})
-    order == one(R) && return F_utd(argument)
-    if argument >= max(R(16), order)
-        return _continuous_gamma_expectation(
-            order, argument;
-            rtol=relative_tolerance,
-            atol=absolute_tolerance,
-            maxevals=evaluation_limit,
-        )
-    end
-    coordinate = -complex(cospi(R(0.25)), sinpi(R(0.25))) * sqrt(argument)
-    value = continuous_order_transition(
-        order, coordinate;
-        rtol=relative_tolerance,
-        atol=absolute_tolerance,
-        maxevals=evaluation_limit,
-    )
-    log_prefactor = log(sqrt(_typed_pi(zero(R)))) -
-                    loggamma((order + one(R)) / 2) +
-                    (order / 2) * log(argument)
-    phase = complex(cospi(order / 4), sinpi(order / 4))
-    return _continuous_rescale_value(
-        phase * value, log_prefactor,
-        "UTD-normalized continuous-order transition",
     )
 end
 

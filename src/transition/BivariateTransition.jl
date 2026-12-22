@@ -114,19 +114,6 @@ function _bivariate_fresnel_switch(x::Number)
     return result
 end
 
-function _bivariate_fresnel_switch_prime(x::Number)
-    value = complex(float(real(x)), float(imag(x)))
-    _validate_bivariate_coordinate(value, "transition coordinate")
-    pi_value, two, imaginary_unit, phase = _bivariate_constants(value)
-    result = phase / sqrt(two * pi_value) *
-             _transition_exp(-imaginary_unit * (value * value) / two)
-    _number_isfinite(result) || throw(DomainError(
-        x,
-        "bivariate one-boundary derivative is non-finite",
-    ))
-    return result
-end
-
 function _bivariate_independent(x, y, rho, base::C)::C where {C<:Complex}
     _scalar_exact_zero(rho) && return base
     # At independence the finite Taylor jet of the Plackett kernel is
@@ -167,23 +154,6 @@ end
     distance = x - orientation * y
     return (distance * distance) / (2determinant) +
            orientation * x * y / (1 + orientation * correlation)
-end
-
-function _bivariate_plackett_kernel(xi::Number, eta::Number, rho::Real)
-    x, y, correlation = _bivariate_values(xi, eta, rho)
-    _validate_bivariate_coordinate(x, "xi")
-    _validate_bivariate_coordinate(y, "eta")
-    _validate_bivariate_correlation(correlation)
-    pi_value, two, imaginary_unit, _ = _bivariate_constants(x + y + correlation)
-    determinant_scale = muladd(-correlation, correlation, one(correlation))
-    phase = _bivariate_phase(x, y, correlation, determinant_scale)
-    result = _transition_exp(-imaginary_unit * phase) /
-             (two * pi_value * sqrt(determinant_scale))
-    _number_isfinite(result) || throw(DomainError(
-        (xi, eta, rho),
-        "bivariate Plackett kernel is non-finite",
-    ))
-    return result
 end
 
 @inline function _bivariate_theta_integrand(x, y, theta)

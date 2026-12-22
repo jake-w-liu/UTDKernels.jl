@@ -75,7 +75,8 @@ soft kernel has no corresponding moving zero.
 """
 function wedge_kernel_zeros(N::Real)
     isfinite(N) && N > 0 || throw(ArgumentError("wedge index N must be positive and finite"))
-    zeros = [-pi + m * N * pi for m in 0:4]
+    t = UTDKernels._typed_pi(N)
+    zeros = [(m * float(N) - 1) * t for m in 0:4]
     all(UTDKernels._number_isfinite, zeros) || throw(DomainError(
         zeros, "kernel zero locations exceed the active numeric range"))
     return zeros
@@ -87,14 +88,33 @@ end
 function wedge_kernel_poles(phi_i::Real, N::Real)
     isfinite(N) && N > 0 && isfinite(phi_i) || throw(ArgumentError(
         "source angle must be finite and wedge index positive and finite"))
-    poles = typeof(complex(float(phi_i + N)))[]
+    i, n = promote(float(phi_i), N)
+    t = UTDKernels._typed_pi(i)
+    poles = typeof(complex(i))[]
     for m in -2:3, s in (-1, 1)
-        push!(poles, -pi + s * phi_i + 2 * N * pi * m)
+        push!(poles, s*i + (2m*n - 1)*t)
     end
     all(UTDKernels._number_isfinite, poles) || throw(DomainError(
         poles, "kernel pole locations exceed the active numeric range"))
     return poles
 end
+
+# SpecialFunctions differentiates the Bessel argument but supplies no
+# order derivative. For a moving wedge index, differentiate Schläfli's
+# representation (DLMF 10.9.6). On the infinite leg set y = x sinh(t).
+# Keep the library primal so quadrature noise cannot decide series truncation.
+function _wedge_besselj(nu, x)
+    UTDKernels._scalar_contains_ad(nu) || return besselj(nu, x)
+    n, r = UTDKernels._primal_value.((nu, x))
+    arc(θ) = cos(x*sin(θ) - nu*θ)
+    leg(y) = exp(-y - nu*asinh(y/x)) / hypot(x, y)
+    a = first(quadgk(arc, 0.0, Float64(π); order=15, atol=2e-14))
+    b = first(quadgk(leg, 0.0, Inf; order=15, rtol=2e-14))
+    value = (a - sinpi(nu)*b) / π
+    return besselj(n, r) + (value - UTDKernels._primal_value(value))
+end
+
+_wedge_type(k, p, i, n) = Complex{promote_type(typeof(float(k)), typeof(float(p)), typeof(float(i)), typeof(n))}
 
 """
     wedge_eigenfunction(Kρ, φ, φ_i, N, polarization; rtol=1e-13)
@@ -104,12 +124,18 @@ Converged eigenfunction-series solution of the wedge problem.
 function wedge_eigenfunction(Krho::Real, phi::Real, phi_i::Real, N::Real,
                              polarization::Symbol; rtol::Real=1e-13,
                              mmax::Integer=200_000)
+    result = _wedge_series(Krho, phi, phi_i, N, polarization; rtol, mmax)
+    return _wedge_type(Krho, phi, phi_i, N)(result)
+end
+
+function _wedge_series(Krho, phi, phi_i, N, polarization; rtol=1e-13, mmax=200_000)
     polarization in (:soft, :hard) ||
         throw(ArgumentError("polarization must be :soft or :hard"))
     all(isfinite,(Krho,phi,phi_i,N)) && Krho>0 && N>0 || throw(ArgumentError("finite angles and positive finite Krho,N are required"))
     isfinite(rtol) && rtol>0 || throw(ArgumentError("rtol must be positive and finite"))
     mmax>=1 || throw(ArgumentError("mmax must be positive"))
     soft = polarization === :soft
+    Krho, phi, phi_i, N = (Krho, phi, phi_i, N) .+ 0.0
     acc = complex(0.0)
     soft || (acc += (2.0 / N) * besselj(0.0, Krho))
     A = 4.0 / N
@@ -119,7 +145,7 @@ function wedge_eigenfunction(Krho::Real, phi::Real, phi_i::Real, N::Real,
         nu = m / N
         ang = soft ? sin(nu * phi) * sin(nu * phi_i) :
                      cos(nu * phi) * cos(nu * phi_i)
-        term = A * (im^nu) * besselj(nu, Krho) * ang
+        term = A * complex(cospi(nu/2), sinpi(nu/2)) * _wedge_besselj(nu, Krho) * ang
         acc += term
         if abs(term) <= rtol * max(abs(acc), 1e-300)
             smallrun += 1
@@ -136,7 +162,7 @@ function wedge_eigenfunction(Krho::Real, phi::Real, phi_i::Real, N::Real,
 end
 
 """
-    wedge_go(Kρ, φ, φ_i, N, polarization; half_weight=false)
+    wedge_go(Kρ, φ, φ_i, N, polarization; half_weight=false, pv_tol=nothing)
 
 Geometrical-optics part of the wedge field for a source at φ_i with faces
 at φ = 0 and φ = Nπ.  Covers the incident wave and single reflections off
@@ -145,43 +171,68 @@ strictly inside its lit sector (the boundary value itself is not
 assigned).  With `half_weight=true` the symmetric half-residue boundary
 convention is applied: a constituent exactly on its transition boundary
 contributes one half of its wave, paired with the symmetric
-principal-value convention of [`moment_int_plane`](@ref).
+principal-value convention of [`moment_int_plane`](@ref). For a half-plane,
+supplying `pv_tol` gives half weight throughout the same mapped pole band
+as [`wedge_diffracted_model`](@ref).
 """
 function wedge_go(Krho::Real, phi::Real, phi_i::Real, N::Real,
-                  polarization::Symbol; half_weight::Bool=false)
+                  polarization::Symbol; half_weight::Bool=false,
+                  pv_tol::Union{Nothing,Real}=nothing)
+    result = _wedge_go(Krho, phi, phi_i, N, polarization, half_weight, pv_tol)
+    return _wedge_type(Krho, phi, phi_i, N)(result)
+end
+
+function _wedge_go(Krho, phi, phi_i, N, polarization, half_weight, pv_tol)
     polarization in (:soft,:hard) || throw(ArgumentError("polarization must be :soft or :hard"))
     all(isfinite,(Krho,phi,phi_i,N)) && Krho>0 && N>0 || throw(ArgumentError("finite angles and positive finite Krho,N are required"))
-    soft = polarization === :soft
-    s = soft ? -1 : 1
-    u = complex(0.0)
-    weight(lit, on_boundary) = lit ? 1.0 :
-        (half_weight && on_boundary ? 0.5 : 0.0)
-    tol = 1e-12
-    # incident wave: blocked beyond the shadow boundary phi = phi_i + pi.
-    if phi_i + pi >= N * pi
-        w = weight(0 < phi < N * pi, abs(phi - N * pi) < tol)
+    _check_pv(pv_tol)
+    h = UTDKernels._primal_value(N)
+    h == 2 || pv_tol === nothing ||
+        throw(ArgumentError("pv_tol requires the half-plane map (N = 2)"))
+    p, i = promote(float(phi), float(phi_i))
+    n = N
+    if h != 2
+        p, i, n = promote(p, i, N)
+    end
+    t = UTDKernels._typed_pi(p)
+    x, a = UTDKernels._primal_value.((p, i))
+    # In the half-plane each GO term must use the very same signed
+    # half-angle as its diffracted pole, before widening by k or N.
+    direct, reflected = if h == 2
+        _halfplane_cosines(x, a)
     else
-        w = weight(0 < phi < phi_i + pi, abs(phi - phi_i - pi) < tol)
+        (x >= a ? (a+t)-x : x-(a-t), (t-a)-x)
     end
-    u += w * exp(im * Krho * cos(phi - phi_i))
-    # face-0 reflection: incident rays reach the upper face for
-    # 0 < phi_i < pi; reflected rays fill 0 < phi < pi - phi_i.
-    if 0 < phi_i < pi
-        w = weight(0 < phi < pi - phi_i, abs(phi - pi + phi_i) < tol)
-        u += s * w * exp(im * Krho * cos(phi + phi_i))
+    weight(d) = begin
+        in_band = pv_tol === nothing ? half_weight && iszero(d) :
+            abs(sqrt(UTDKernels._primal_value(Krho))*d) <= UTDKernels._primal_value(pv_tol)
+        return in_band ? one(x)/2 : d > 0 ? one(x) : zero(x)
     end
-    # face-Nπ reflection: reached when phi_i > (N-1) pi; reflected rays
-    # fill the sector between the reflection boundary and the face.
-    if phi_i > (N - 1) * pi
-        rb = 2 * N * pi - phi_i - pi
-        w = weight(rb < phi < N * pi, abs(phi - rb) < tol)
-        u += s * w * exp(im * Krho * cos(phi - 2 * N * pi + phi_i))
+    # Accumulate the phases in at least binary64.
+    k, p, i, n = (Krho, p, i, n) .+ 0.0
+    u = zero(complex(zero(k) * p))
+    0 < x < h*t || return u
+    w = weight(direct)
+    u += w * cis(k * cos(p-i))
+    sign = polarization === :soft ? -1 : 1
+    if h == 2
+        # The two reflected images are one ray on the half-plane. At
+        # incidence π it can still carry a half weight inside the PV band.
+        phase = x+a <= 2t ? p+i : p+i-2n*UTDKernels._typed_pi(n)
+        u += sign * weight(reflected) * cis(k * cos(phase))
+    else
+        if 0 <= a < t
+            u += sign * weight(reflected) * cis(k * cos(p+i))
+        end
+        if a > (h-1)*t
+            u += sign * weight(x-((2h-1)*t-a)) * cis(k * cos(p+i-2n*UTDKernels._typed_pi(n)))
+        end
     end
     return u
 end
 
 """
-    wedge_diffracted(Kρ, φ, φ_i, N, polarization; half_weight=false) -> u^d
+    wedge_diffracted(Kρ, φ, φ_i, N, polarization; half_weight=false, pv_tol=nothing) -> u^d
 
 Diffracted reference field `u - u^GO` from the converged eigenfunction
 series and the geometrical-optics constituents.  Off the shadow and
@@ -192,10 +243,10 @@ the symmetric half-residue GO convention of [`wedge_go`](@ref).
 """
 function wedge_diffracted(Krho::Real, phi::Real, phi_i::Real, N::Real,
                           polarization::Symbol; half_weight::Bool=false,
-                          kw...)
-    return wedge_eigenfunction(Krho, phi, phi_i, N, polarization; kw...) -
-           wedge_go(Krho, phi, phi_i, N, polarization;
-                    half_weight=half_weight)
+                          pv_tol::Union{Nothing,Real}=nothing, kw...)
+    u = _wedge_series(Krho, phi, phi_i, N, polarization; kw...)
+    go = _wedge_go(Krho, phi, phi_i, N, polarization, half_weight, pv_tol)
+    return _wedge_type(Krho, phi, phi_i, N)(u-go)
 end
 
 """
@@ -268,12 +319,32 @@ function wedge_phase_map(Krho::Real; saddle::Real=zero(Krho))
     Krho, saddle = promote(_positive_real(Krho, "Krho"), float(saddle))
     abs(cos(saddle) - 1) < 1e-9 || throw(ArgumentError(
         "only saddles with cos(saddle) = 1 (saddle in 2πℤ) are supported"))
-    c = conj(UTDKernels._shadow_quarter_phase(Krho)) * sqrt(Krho) * sqrt(oftype(float(Krho), 2))
+    root = sqrt(Krho)
+    c = complex(root, -root)
     u_of = sigma -> c * sin((sigma - saddle) / 2)
     sigma_of = u -> saddle + 2 * asin(u / c)
     jac = sigma -> (c / 2) * cos((sigma - saddle) / 2)
     return (u_of=u_of, sigma_of=sigma_of, jac=jac, c=c, J0=c / 2,
             saddle=saddle)
+end
+
+# With P=cos(φ/2), S=sin(φ/2), I=cos(φᵢ/2), J=sin(φᵢ/2),
+# zw = c²(I²−S²) = c²(P²−J²). Cancel the common factor in
+# (Rz w + Rw z + ã(0))/(zw) before a mapped pole reaches the saddle.
+function _regular_saddle(c, p, i, o, pol, residues)
+    S, P = sincos(p/2)
+    J, I = sincos(i/2)
+    function term(a, b)
+        h = (1-2a)*o
+        if a == b
+            return (pol === :soft ? J : h*P) / (c*(I+h*S))
+        end
+        return (pol === :soft ? -h*I : -S) / (c*(P+h*J))
+    end
+    # At a branch tip take the mean of the two adjacent lifts.
+    choices(x) = abs(real(x)) == 0.5 ? (0,1) : (iszero(real(x)) ? 0 : 1,)
+    r, d = choices(residues[1]), choices(residues[2])
+    return sum(term(a,b) for a in r, b in d)/(length(r)*length(d))
 end
 
 """
@@ -297,7 +368,9 @@ branch-consistent record of the model's null coordinate; `NaN` for soft
 polarization, whose kernel has no such zero),
 `amplitude_u`, `coefficients` (Taylor coefficients
 c_m = ã^{(m)}(0)/m!), `pole_limits` (analytic removable limits of ã at
-each z_j, see below), `prefactor`, and `maps`.
+each z_j, see below), `prefactor`, `maps`, `residues` (signed residues on
+the principal lift, zero on the other lift), and `regular` (the finite
+saddle term after pole extraction).
 
 The pole sheets of the mapped real-axis integral are the analytic
 continuations selected by [`moment_int_plane`](@ref): the upper-plane
@@ -314,6 +387,7 @@ when σ(z_j) is a regular point the factor (z_j - u) makes the limit
 zero.  Mapped poles whose σ-plane preimage lies on a different
 4π-periodic lift of the same algebraic z value therefore have a zero
 limit even though a physical pole crossing may project onto them.
+At a branch tip the quadratic map gives half the kernel residue.
 """
 function wedge_canonical_model(Krho::Real, phi::Real, phi_i::Real, N::Real,
                                polarization::Symbol; saddle::Real=zero(Krho),
@@ -325,34 +399,55 @@ function wedge_canonical_model(Krho::Real, phi::Real, phi_i::Real, N::Real,
         throw(ArgumentError("polarization must be :soft or :hard"))
     ncoef >= 1 || throw(ArgumentError("ncoef must be positive"))
     maps = wedge_phase_map(Krho; saddle=saddle)
-    u_of, sigma_of, jac = maps.u_of, maps.sigma_of, maps.jac
-    # All kernel poles with their cotangent-family tag (s=+1 selects the
-    # residue-+1 family, s=-1 the signed family); their 4π images alias
-    # onto the same mapped values.
-    raw = [(-phi - pi + s * phi_i + 4pi * m, s)
-           for m in -2:2 for s in (-1, 1)]
-    C = typeof(maps.c + phi + phi_i)
-    # The 4pi images map to the same point analytically. Evaluate one
-    # representative of each cotangent family, so an absolute distance
-    # threshold cannot merge small-scale poles or split large-scale aliases.
-    zs = C[u_of(-phi - pi + sign * phi_i) for sign in (-1, 1)]
-    iszero(zs[2] - zs[1]) && throw(ArgumentError(
-        "the half-plane canonical model requires two distinct mapped poles"))
-    sort!(zs; by=abs)
+    u_of = maps.u_of
+    tπ = UTDKernels._typed_pi(phi)
+    c = maps.c
+    C = typeof(c)
+    # On the principal lift |σ−saddle| ≤ π (mod 4π). Select the lift
+    # in angle space, before mapping. Near a face the two mapped poles
+    # may round to the same value and asin is singular at the branch tip.
+    d, r = _halfplane_cosines(phi, phi_i)
+    orientation = cos(saddle/2)
+    zs = C[-c*orientation*r, -c*orientation*d]
+    gap, _ = _halfplane_factors(c*orientation, phi, phi_i)
+    residue(s) = begin
+        x, y = UTDKernels._primal_value.((phi, phi_i))
+        beta = x - s*y
+        # At the branch tip u−z is quadratic in σ−σp, so the mapped
+        # residue is one half of the kernel residue.
+        sign = s == 1 || polarization === :hard ? one(C) : -one(C)
+        if x == s*y || x == 2tπ + s*y || x == -2tπ + s*y
+            return sign/2
+        end
+        return UTDKernels._primal_value(orientation)*sin(beta/2) < 0 ? sign : zero(C)
+    end
+    residues = C[residue(-1), residue(1)]
+    regular = _regular_saddle(c, phi, phi_i, orientation, polarization, residues)
+    pole_limits = C[gap * residues[1], -gap * residues[2]]
+    if UTDKernels._primal_value(abs(zs[1])) > UTDKernels._primal_value(abs(zs[2]))
+        reverse!(zs)
+        reverse!(residues)
+        reverse!(pole_limits)
+    end
     # Rationalizing cos(v)-cos(h+y), with t=sin(y)=u/c,
     # cancels the extracted two-pole polynomial analytically. The remaining
     # inverse square root has exact binomial Taylor coefficients, avoiding
     # numerical Cauchy differentiation and retaining parameter tangents.
-    h = (phi + saddle + pi) / 2
-    v = phi_i / 2
-    a, sh, ch = cos(v), sin(h), cos(h)
-    c = maps.c
+    b, a = sincos(phi_i/2)
+    S, P = sincos(phi/2)
+    sh, ch = orientation*P, -orientation*S
+    # d*r = a²−ch². Rationalize the constant and linear terms
+    # independently so a small physical slope survives near grazing.
+    cancel = UTDKernels._primal_value(a*ch) < 0
+    base = cancel ? d*r/(a-ch) : a+ch
+    slope = cancel ? (P^2+(S*b)^2)/(1-a*ch) : 1+a*ch
     atilde = function (u)
         t = u / c
         w = sqrt(one(t) - t*t)
+        loss = t*t/(one(w)+w)
         return polarization === :soft ?
-            c * sin(v) * (a + sh*t + ch*w) / w :
-            c * (a*sh + t + ch*(a*t + sh)/w)
+            c * b * (base + sh*t - ch*loss) / w :
+            c * (sh*base + t*slope + ch*(a*t+sh)*loss/w)
     end
     coeffs = Vector{C}(undef, ncoef + 1)
     q = one(real(c))
@@ -361,40 +456,18 @@ function wedge_canonical_model(Krho::Real, phi::Real, phi_i::Real, N::Real,
     for m in 0:ncoef
         m >= 2 && (inverse_power *= inverse_c)
         coefficient = if m == 0
-            polarization === :soft ? c*sin(v)*(a+ch) : c*sh*(a+ch)
+            polarization === :soft ? c*b*base : c*sh*base
         elseif iseven(m)
             q *= (m-1) / m
-            polarization === :soft ? sin(v)*a*q*inverse_power : sh*ch*q*inverse_power
+            polarization === :soft ? b*a*q*inverse_power : sh*ch*q*inverse_power
         elseif m == 1
-            polarization === :soft ? sin(v)*sh : one(a)+a*ch
+            polarization === :soft ? b*sh : slope
         else
-            polarization === :soft ? sin(v)*sh*q*inverse_power : a*ch*q*inverse_power
+            polarization === :soft ? b*sh*q*inverse_power : a*ch*q*inverse_power
         end
         UTDKernels._number_isfinite(coefficient) || throw(DomainError(
             coefficient, "half-plane amplitude coefficient exceeds the active numeric range"))
         coeffs[m+1] = coefficient
-    end
-    # Analytic removable limits of ã at the mapped poles.  For each z_j,
-    # σ(z_j) on the saddle's principal asin sheet is checked against the
-    # σ-plane kernel poles.  A match means the factor (z_j - u) cancels
-    # the kernel pole and the limit is Res_j (z_j - z_{3-j}), where Res_j
-    # is +1 for the s=+1 family and ±1 for the s=-1 family (+ hard,
-    # - soft).  No match means ã vanishes at z_j.
-    z_other(j) = zs[3 - j]
-    branch_tolerance = max(1e-9, 32eps(typeof(UTDKernels._primal_value(real(c)))))
-    pole_limits = map(enumerate(zs)) do (j, zj)
-        sig = sigma_of(zj)
-        lim = zero(C)
-        for (p, s) in raw
-            if abs(sig - p) < branch_tolerance * max(1.0, abs(sig))
-                res = s == 1 ? one(C) :
-                      (polarization === :hard ? one(C) :
-                       -one(C))
-                lim = res * (zj - z_other(j))
-                break
-            end
-        end
-        lim
     end
     # Mapped null coordinate: the hard-kernel zeros α_z = -π + 2πm sit at
     # σ_z = α_z - φ = -π - φ + 2πm in the σ plane.  The branch-consistent
@@ -403,20 +476,26 @@ function wedge_canonical_model(Krho::Real, phi::Real, phi_i::Real, N::Real,
     zeros_u = C[]
     lambda = oftype(maps.c + phi + phi_i, NaN)
     if polarization === :hard
-        sigma_zs = [-pi - phi + 2pi * m for m in -2:2]
+        sigma_zs = [(2m-1)*tπ - phi for m in -2:2]
         # A 2pi zero-family shift changes the mapped sign exactly. Avoid
         # a scale-dependent numerical deduplication of its periodic images.
-        sigma_z = sigma_zs[argmin(abs.(sigma_zs .- saddle))]
+        sigma_z = sigma_zs[argmin(abs.(UTDKernels._primal_value.(sigma_zs .- saddle)))]
         zero_base = convert(C, u_of(sigma_z))
         push!(zeros_u, zero_base)
-        iszero(zero_base) || push!(zeros_u, -zero_base)
+        UTDKernels._primal_iszero(real(zero_base)) || push!(zeros_u, -zero_base)
         lambda = -zero_base
     end
     prefactor = -exp(-im * Krho) / 2
     return (saddle=saddle, poles=zs, zeros=zeros_u, lambda=lambda,
             amplitude_u=atilde, coefficients=coeffs,
             pole_limits=pole_limits,
-            prefactor=prefactor, maps=maps)
+            prefactor=prefactor, maps=maps, residues=residues, regular=regular)
+end
+
+@inline function _check_pv(tol)
+    tol === nothing || (isfinite(tol) && UTDKernels._primal_value(tol) >= 0) ||
+        throw(ArgumentError("pv_tol must be finite and nonnegative"))
+    return nothing
 end
 
 """
@@ -433,23 +512,26 @@ constituents.
 """
 function moment_int_plane(z::Number, m::Integer;
                           pv_tol::Union{Nothing,Real}=nothing)
-    pv_tol===nothing || (isfinite(pv_tol) && pv_tol>=0) || throw(ArgumentError("pv_tol must be finite and nonnegative"))
-    W = faddeeva_moments(z, m)
+    _check_pv(pv_tol)
     zz = _as_complex(z)
-    if pv_tol !== nothing && abs(imag(zz)) <= float(pv_tol)
+    y = UTDKernels._primal_value(imag(zz))
+    if pv_tol !== nothing && abs(y) <= UTDKernels._primal_value(float(pv_tol))
+        W = faddeeva_moments(zz, m)
         e = exp(-zz * zz)
         return [W[j + 1] - e * zz^j for j in 0:m]
-    elseif imag(zz) < 0
-        e = 2 * exp(-zz * zz)
-        return [W[j + 1] - e * zz^j for j in 0:m]
+    elseif y < 0
+        # Reflect the real contour instead of subtracting two potentially
+        # unbounded residues in the lower half-plane.
+        W = faddeeva_moments(-zz, m)
+        return [iseven(j) ? -W[j + 1] : W[j + 1] for j in 0:m]
     end
-    return collect(W)
+    return collect(faddeeva_moments(zz, m))
 end
 
-function _validate_canonical_poles(zs)
+function _validate_canonical_poles(zs; distinct=true)
     length(zs) in (1,2) || throw(ArgumentError("only one or two poles supported"))
     all(z -> z isa Number && isfinite(real(z)) && isfinite(imag(z)),zs) || throw(ArgumentError("mapped poles must be finite numbers"))
-    length(zs)==1 || abs(zs[2]-zs[1])>1e-12 || throw(ArgumentError("mapped pole pair is degenerate"))
+    !distinct || length(zs)==1 || abs(zs[2]-zs[1])>1e-12 || throw(ArgumentError("mapped pole pair is degenerate"))
     return nothing
 end
 
@@ -479,6 +561,8 @@ function canonical_pole_pair_value(zs::AbstractVector,
     dz = zs[2] - zs[1]
     abs(dz) > 1e-12 ||
         throw(ArgumentError("mapped pole pair is degenerate"))
+    _close_poles(zs[1],zs[2],pv_tol) &&
+        return _close_moments(identity, zs[1], zs[2], coeffs_u, M, pv_tol)
     W1 = moment_int_plane(zs[1], M; pv_tol=pv_tol)
     W2 = moment_int_plane(zs[2], M; pv_tol=pv_tol)
     return sum(coeffs_u[m + 1] * (W1[m + 1] - W2[m + 1]) / dz for m in 0:M)
@@ -535,7 +619,7 @@ function canonical_pole_extraction(zs::AbstractVector, a_fn;
         a0 = a_at_zero()
         B = abs(zz) < 1e-10 ? slope_at_zero() : (az - a0) / zz
         return az * moment_int_plane(zz, 0; pv_tol=pv_tol)[1] -
-               im * B / sqrt(pi)
+               im * B / sqrt(UTDKernels._typed_pi(real(zz)))
     end
     if length(zs) == 1
         return single(1)
@@ -562,7 +646,7 @@ function canonical_slope_separated(zs::AbstractVector,
         iszero(zj) &&
             throw(ArgumentError("separated slope is singular at z=0"))
         return coeffs_u[1] * moment_int_plane(zj, 0)[1] +
-               coeffs_u[2] * im / (2 * sqrt(pi) * zj^2)
+               coeffs_u[2] * im / (2 * sqrt(UTDKernels._typed_pi(float(real(zj)))) * zj^2)
     end
     if length(zs) == 1
         return single(zs[1])
@@ -582,7 +666,8 @@ integration window because `atilde` is evaluated through `σ(u)`.
 """
 function canonical_pair_quadrature(zs::AbstractVector, atilde;
                                    T::Real=8.0, rtol::Real=1e-12)
-    _validate_canonical_poles(zs)
+    # A repeated off-axis pole leaves the real integral regular.
+    _validate_canonical_poles(zs; distinct=false)
     _quadrature_tolerances(rtol, 0.0)
     for zj in zs
         abs(imag(zj)) > 1e-10 || throw(DomainError(zj,
@@ -591,13 +676,72 @@ function canonical_pair_quadrature(zs::AbstractVector, atilde;
     end
     isfinite(T) && T > 0 || throw(ArgumentError("T must be positive and finite"))
     # e^{-u^2} makes the tails negligible well before T = 8.
-    breaks = sort!(collect(Float64, clamp.(real.(zs), -T, T)))
+    breaks = sort!(unique(clamp.(UTDKernels._primal_value.(real.(zs)), -T, T)))
     val, err = quadgk(u -> _as_complex(atilde(u), "amplitude value") * exp(-u * u) /
                           prod(zj - u for zj in zs),
                       -T, breaks..., T; rtol=rtol, maxevals=10^7)
     err > 1e-9 * max(1.0, abs(val)) &&
         @warn "canonical_pair_quadrature loose tolerance" err val
     return im / pi * val
+end
+
+# Differentiating a direct quotient can lose two powers of the node
+# separation. Use the moment kernel's guarded precision for nearby poles
+# on the same sheet, rounding only the complete weighted sum.
+function _close_poles(z, w, tol)
+    _check_pv(tol)
+    a, b = UTDKernels._primal_value.((imag(z), imag(w)))
+    radius = max(one(a), abs(a), abs(b))/32
+    return !iszero(a) && !iszero(b) && abs(a-b) <= radius &&
+           abs(UTDKernels._primal_value(real(z-w))) <= radius &&
+           _halfplane_sheet(z,tol) == _halfplane_sheet(w,tol)
+end
+
+function _close_moments(transform, z, w, c, order, tol)
+    M = min(order, length(c)-1)
+    0 <= M <= UTDKernels._NULL_MOMENT_MAX_ORDER ||
+        throw(ArgumentError("unsupported moment order"))
+    sheet = _halfplane_sheet(z, tol)
+    function contour(x, n)
+        upper = UTDKernels._null_wide_moments(sheet < 0 ? -x : x, n)
+        if sheet < 0
+            return [iseven(m) ? -upper[m+1] : upper[m+1] for m in 0:n]
+        elseif sheet == 0
+            e = UTDKernels._transition_exp(-x*x)
+            return [upper[m+1] - e*x^m for m in 0:n]
+        end
+        return upper
+    end
+    function evaluate()
+        wide = UTDKernels._faddeeva_widen_bigfloat
+        x, y = wide(z), wide(w)
+        if UTDKernels._primal_iszero(real(x-y)) && UTDKernels._primal_iszero(imag(x-y))
+            # Integration by parts gives −Cₘ′ = 2Cₘ₊₁ − m Cₘ₋₁.
+            # At coincidence both nodes enter through the midpoint.
+            W = contour((x+y)/2, M+1)
+            value = transform(2wide(c[1])*W[2])
+            for m in 1:M
+                value += transform(wide(c[m+1])*(2W[m+2]-m*W[m]))
+            end
+            return value
+        end
+        A, B = contour(x,M), contour(y,M)
+        return sum(transform(wide(c[j])*(A[j]-B[j])/(y-x)) for j in 1:M+1)
+    end
+    C = typeof(transform(zero(z+w+c[1])))
+    return UTDKernels._null_stable_wide_result(C, evaluate, "close saddle moments")
+end
+
+function _close_saddle(model, order, kind, tol)
+    z, w = model.poles
+    c = model.coefficients
+    if kind === :moment
+        return _close_moments(identity, z, w, c, order, tol)
+    end
+    sqrtπ = sqrt(UTDKernels._typed_pi(real(z)))
+    frozen = _close_moments(identity, z, w, c, 0, tol)
+    a, b = inv(z), inv(w)
+    return frozen + c[2]*im/(2sqrtπ) * (((z+w)*a)*b)*a*b
 end
 
 """
@@ -616,6 +760,20 @@ moment-based kinds.
 function wedge_saddle_field(model, order::Integer=1;
                             kind::Symbol=:moment,
                             pv_tol::Union{Nothing,Real}=nothing)
+    if kind === :pole_extraction && hasproperty(model, :regular)
+        # At each pole ã(z) = Rz (z−w). Cancel z−w analytically.
+        z, w = model.poles
+        a, b = model.residues
+        return model.prefactor * (im*model.regular/sqrt(UTDKernels._typed_pi(real(z))) -
+            a*first(moment_int_plane(z, 0; pv_tol)) - b*first(moment_int_plane(w, 0; pv_tol)))
+    end
+    if hasproperty(model, :residues) && kind in (:moment, :slope_separated)
+        z, w = model.poles
+        tol = kind === :slope_separated ? nothing : pv_tol
+        if _close_poles(z, w, tol)
+            return model.prefactor * _close_saddle(model, order, kind, tol)
+        end
+    end
     if kind === :moment
         return model.prefactor *
                canonical_pole_pair_value(model.poles, model.coefficients,
@@ -637,6 +795,75 @@ function wedge_saddle_field(model, order::Integer=1;
                         ":slope_separated, or :quadrature"))
 end
 
+# C₀(z) is W(z) above the contour and −W(−z) below it. Strict GO
+# excludes a ray at contact, while half-weight GO takes the mean.
+@inline function _halfplane_sheet(z, tol)
+    y = UTDKernels._primal_value(imag(z))
+    return tol !== nothing && abs(y) <= UTDKernels._primal_value(tol) ? 0 : y > 0 ? 1 : -1
+end
+
+@inline function _halfplane_C0(z, side)
+    side == 0 && return first(moment_int_plane(z, 0; pv_tol=abs(UTDKernels._primal_value(imag(z)))))
+    return side * first(faddeeva_moments(side*z, 0))
+end
+
+# On one sheet a difference of two C₀ values factors into an angular
+# separation and a Faddeeva divided difference. Retain the exact angular
+# factor even when both mapped nodes round to the same float. For a hard
+# sum, reflect the second node and sheet before testing for cancellation.
+function _halfplane_pair(z, w, gap, total, tol; add=false, divided=false)
+    s, t = _halfplane_sheet(z, tol), _halfplane_sheet(w, tol)
+    v = add ? -w : w
+    y1, y2 = UTDKernels._primal_value.((imag(z), imag(v)))
+    if s == (add ? -t : t) && (divided || abs(y1-y2) <= max(one(y1), abs(y1), abs(y2))/32)
+        weight = divided ? total : add ? -total : gap
+        # For large upper-sheet nodes the next term of −W[z,v] is
+        # O(1/min(|z|,|v|)^2) relative to i/(√π z v).
+        if s != 0 && min(abs(y1), abs(y2)) > 4/sqrt(eps(typeof(y1)))
+            return ((weight * inv(z)) * inv(v)) * (im/sqrt(UTDKernels._typed_pi(y1)))
+        end
+        # Compute the divided difference in at least double precision.
+        a, b = (z, v) .+ 0.0
+        dd(sign) = UTDKernels.multipole_transition([sign*a, sign*b];
+                                                   cluster_radius_threshold=0.01)
+        derivative = s == 0 ? (dd(1) + dd(-1))/2 : dd(s)
+        return oftype(z+w, -weight * derivative)
+    end
+    a, b = _halfplane_C0(z, s), _halfplane_C0(w, t)
+    return divided ? total * ((a-b)/(w-z)) : add ? a+b : a-b
+end
+
+@inline function _halfplane_factors(c, p, i)
+    t = UTDKernels._typed_pi(p)
+    halfsin(x) = UTDKernels._primal_value(x) == 2t ? sin((2t-x)/2) : sin(x/2)
+    halfcos(x) = UTDKernels._primal_value(x) == t ? sin((t-x)/2) : cos(x/2)
+    gap = 2c * halfsin(p) * halfsin(i)
+    total = -2c * halfcos(p) * halfcos(i)
+    return gap, total
+end
+
+# Keep the low part of the angle sum: a tiny incidence angle can
+# determine the field even when φ+φᵢ rounds back to φ.
+@inline function _cos_half_sum(x, y)
+    s = x+y
+    u = s-x
+    e = (x-(s-u))+(y-u)
+    a, b = sincos(s/2)
+    return b-(e/2)*a
+end
+
+# Only exact contact uses the represented GO transition. Preserve its
+# nonzero tangent by evaluating the local sine, even at zero offset.
+@inline function _halfplane_cosines(p, i)
+    t = UTDKernels._typed_pi(p)
+    x, a = UTDKernels._primal_value.((p, i))
+    direct = x >= a ? (i+t)-p : p-(i-t)
+    reflected = x+a <= 2t ? (t-i)-p : p-(3t-i)
+    d = UTDKernels._primal_iszero(direct) ? sin(direct/2) : _cos_half_sum(p,-i)
+    r = UTDKernels._primal_iszero(reflected) ? sin(reflected/2) : _cos_half_sum(p,i)
+    return d, r
+end
+
 """
     wedge_diffracted_model(Kρ, φ, φ_i, N, polarization; order=1, kind,
                            pv_tol)
@@ -651,14 +878,50 @@ function wedge_diffracted_model(Krho::Real, phi::Real, phi_i::Real,
                                 order::Integer=1, kind::Symbol=:moment,
                                 ncoef::Integer=14,
                                 pv_tol::Union{Nothing,Real}=nothing)
-    work = promote(float(Krho), float(phi), float(phi_i))[1]
-    period = 2UTDKernels._typed_pi(work)
-    m2 = wedge_canonical_model(Krho, phi, phi_i, N, polarization;
-                               saddle=-period, ncoef=ncoef)
-    m0 = wedge_canonical_model(Krho, phi, phi_i, N, polarization;
-                               saddle=zero(period), ncoef=ncoef)
-    return wedge_saddle_field(m2, order; kind=kind, pv_tol=pv_tol) -
-           wedge_saddle_field(m0, order; kind=kind, pv_tol=pv_tol)
+    k = _positive_real(Krho, "Krho")
+    p, i = promote(float(phi), float(phi_i))
+    if kind === :quadrature
+        period = 2UTDKernels._typed_pi(p)
+        saddle(s) = wedge_canonical_model(k, p, i, N, polarization; saddle=s, ncoef)
+        return wedge_saddle_field(saddle(-period), order; kind) -
+               wedge_saddle_field(saddle(zero(period)), order; kind)
+    end
+    N == 2 || throw(ArgumentError("the canonical model requires a half-plane (N = 2)"))
+    polarization in (:soft, :hard) || throw(ArgumentError("polarization must be :soft or :hard"))
+    ncoef >= 1 || throw(ArgumentError("ncoef must be positive"))
+    kind in (:moment, :pole_extraction, :slope_separated) || throw(ArgumentError("unknown saddle model"))
+    kind === :moment && order < 0 && throw(ArgumentError("order must be nonnegative"))
+
+    # Reflect the second saddle before extracting either pole. The exact
+    # difference of the two analytic amplitudes is z₂-z₁ for soft and
+    # z₁+z₂-2u for hard. In particular the soft separated slopes cancel
+    # identically, even close to a shadow boundary where each diverges.
+    root = sqrt(k)
+    c = complex(root, -root)
+    d, r = _halfplane_cosines(p, i)
+    z1, z2 = -c*d, -c*r
+    all(UTDKernels._number_isfinite, (z1, z2)) ||
+        throw(ArgumentError("mapped poles must be finite numbers"))
+    gap, total = _halfplane_factors(c, p, i)
+    separated = kind === :slope_separated
+    tol = separated ? nothing : pv_tol
+    _check_pv(tol)
+    pair = if polarization === :soft
+        _halfplane_pair(z1, z2, gap, total, tol)
+    elseif separated || (kind === :moment && iszero(order))
+        frozen = _halfplane_pair(z1, z2, gap, total, tol; divided=true)
+        if separated
+            (UTDKernels._primal_iszero(imag(z1)) || UTDKernels._primal_iszero(imag(z2))) &&
+                throw(ArgumentError("separated slope is singular at z=0"))
+            u, v = inv(z1), inv(z2)
+            frozen - im * (((total*u)*v)*u)*v / sqrt(UTDKernels._typed_pi(real(z1)))
+        else
+            frozen
+        end
+    else
+        _halfplane_pair(z1, z2, gap, total, tol; add=true)
+    end
+    return -cis(-k) * pair / 2
 end
 
 """
@@ -670,7 +933,11 @@ canonical term magnitudes `Σ_m |c_m (W_m(z_1) - W_m(z_2))/(z_2 - z_1)|
 """
 function wedge_term_scale(model, order::Integer;
                           pv_tol::Union{Nothing,Real}=nothing)
-    dz = model.poles[2] - model.poles[1]
+    z, w = model.poles
+    if hasproperty(model, :residues) && _close_poles(z, w, pv_tol)
+        return abs(model.prefactor) * _close_moments(abs, z, w, model.coefficients, order, pv_tol)
+    end
+    dz = w-z
     M = min(order, length(model.coefficients) - 1)
     W1 = moment_int_plane(model.poles[1], M; pv_tol=pv_tol)
     W2 = moment_int_plane(model.poles[2], M; pv_tol=pv_tol)

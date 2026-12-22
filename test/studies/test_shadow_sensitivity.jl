@@ -533,6 +533,13 @@ relerr(a, b; floor=1e-14) = abs(a - b) / max(abs(b), floor)
         jets = misfit_local_jets(kappa, p, center, radius)
         @test jets[1] ≈ F2(sstar)
         @test abs(jets[3] - fd2) < 1e-2 * max(1.0, abs(fd2))
+        # Single-precision input must not lose the canceling fourth jet.
+        for k in (20f0, 366f0), bearing in (0.3f0, 0.75f0)
+            x = (k, bearing, bearing + 3.2f0, 0.5f0)
+            narrow = misfit_local_jets(x...)
+            @test narrow isa Vector{ComplexF32}
+            @test all(isapprox.(narrow, misfit_local_jets(Float64.(x)...); rtol=2eps(Float32)))
+        end
     end
 
     @testset "carrier uniformity counterexample" begin

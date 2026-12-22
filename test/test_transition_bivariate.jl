@@ -27,26 +27,19 @@ bivariate_relerr(got, reference; floor=1e-2) =
 
 @testset "Correlation-aware bivariate transition" begin
     @testset "shared Gauss-Legendre cache and ownership" begin
-        nodes2, weights2 = UTDKernels._copy_gauss_legendre_rule(2; maximum_order=2048)
+        nodes2, weights2 = UTDKernels._cached_gauss_legendre_rule(2; maximum_order=2048)
         @test sort(nodes2) ≈ [-inv(sqrt(3)), inv(sqrt(3))] atol=1e-14
         @test weights2 ≈ [1.0, 1.0] atol=1e-14
-        nodes3, weights3 = UTDKernels._copy_gauss_legendre_rule(3; maximum_order=2048)
+        nodes3, weights3 = UTDKernels._cached_gauss_legendre_rule(3; maximum_order=2048)
         @test sort(nodes3) ≈ [-sqrt(3 / 5), 0.0, sqrt(3 / 5)] atol=1e-14
         @test sort(weights3) ≈ [5 / 9, 5 / 9, 8 / 9] atol=1e-14
 
         reference_nodes, reference_weights = gausslegendre(32)
-        nodes, weights = UTDKernels._copy_gauss_legendre_rule(32; maximum_order=2048)
+        nodes, weights = UTDKernels._cached_gauss_legendre_rule(32; maximum_order=2048)
         # Golub--Welsch and asymptotic FastGauss construction differ by a few
         # last bits at order 32; both integrate the analytic moments below.
         @test nodes ≈ reference_nodes rtol=0 atol=5e-15
         @test weights ≈ reference_weights rtol=2e-14 atol=2e-15
-        nodes[1] = 99
-        weights[1] = 99
-        nodes_again, weights_again =
-            UTDKernels._copy_gauss_legendre_rule(32; maximum_order=2048)
-        @test nodes_again ≈ reference_nodes rtol=0 atol=5e-15
-        @test weights_again ≈ reference_weights rtol=2e-14 atol=2e-15
-
         orders = collect(57:64)
         lock(UTDKernels._GL_CACHE_LOCK)
         try
@@ -78,8 +71,8 @@ bivariate_relerr(got, reference; floor=1e-2) =
         # Two Float64 vectors plus small cache/lock overhead; a dense
         # Golub--Welsch eigenvector matrix would exceed this linear bound.
         @test construction_bytes <= 64construction_order
-        @test_throws ArgumentError UTDKernels._copy_gauss_legendre_rule(0; maximum_order=2048)
-        @test_throws ArgumentError UTDKernels._copy_gauss_legendre_rule(2049; maximum_order=2048)
+        @test_throws ArgumentError UTDKernels._cached_gauss_legendre_rule(0; maximum_order=2048)
+        @test_throws ArgumentError UTDKernels._cached_gauss_legendre_rule(2049; maximum_order=2048)
         @test_throws ArgumentError UTDKernels.gauss_legendre_nodes(257)
     end
 
@@ -158,8 +151,6 @@ bivariate_relerr(got, reference; floor=1e-2) =
         density = (1 + im) * cis(-x*x/2) / (2sqrt(pi))
         derivative(f) = complex(ForwardDiff.derivative(t -> real(f(t)), 0.0),
                                 ForwardDiff.derivative(t -> imag(f(t)), 0.0))
-        @test derivative(t -> UTDKernels._bivariate_fresnel_switch_prime(x + im*t)) ≈
-              x * density rtol=2e-14
         for rho in (0.3, 0.8, -0.8)
             # Conditioning on the first boundary leaves a one-variable switch.
             conditional = bivariate_oracle_switch((y - rho*x) / sqrt(1 - rho*rho))
@@ -220,8 +211,8 @@ bivariate_relerr(got, reference; floor=1e-2) =
     end
 
     @testset "Plackett and mixed derivative identities" begin
-        @test UTDKernels._bivariate_plackett_kernel(0.0, 0.0, 0.0) ≈
-              inv(2pi) atol=1e-16 rtol=0
+        # Bivariate normal density continued to the Fresnel contour.
+        density(x, y, r) = cis(-(x^2 - 2r*x*y + y^2) / (2 - 2r^2)) / (2pi * sqrt(1 - r^2))
         h_rho = 1e-5
         for (xi, eta, rho) in (
             (-1.0, 0.5, 0.4), (1.4, -0.3, -0.5), (0.2, 0.7, 0.7),
@@ -230,7 +221,7 @@ bivariate_relerr(got, reference; floor=1e-2) =
                 bivariate_fresnel_transition(xi, eta, rho + h_rho) -
                 bivariate_fresnel_transition(xi, eta, rho - h_rho)
             ) / (2h_rho)
-            kernel = UTDKernels._bivariate_plackett_kernel(xi, eta, rho)
+            kernel = density(xi, eta, rho)
             @test finite_difference ≈ kernel atol=3e-8 rtol=0
 
             h = 1e-4
@@ -278,8 +269,7 @@ bivariate_relerr(got, reference; floor=1e-2) =
         xi, eta = 0.3, -0.7
         product = UTDKernels._bivariate_fresnel_switch(xi) *
                   UTDKernels._bivariate_fresnel_switch(eta)
-        derivative_product = UTDKernels._bivariate_fresnel_switch_prime(xi) *
-                             UTDKernels._bivariate_fresnel_switch_prime(eta)
+        derivative_product = im * cis(-(xi^2 + eta^2) / 2) / (2pi)
         first_order(rho) = product - im * rho * derivative_product
         second_order(rho) = first_order(rho) +
                             rho^2 * xi * eta * derivative_product / 2

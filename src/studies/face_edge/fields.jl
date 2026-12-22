@@ -722,11 +722,6 @@ function _validate_wedge_cartesian(phi,phip,n,face0,facen,observer,source)
     return nothing
 end
 
-function _wedge_cartesian_choices(terms,detunings,
-                                  threshold=UTDKernels._kp_transition_threshold(detunings...))
-    return ntuple(j->_wedge_image_transition(terms,j,threshold),4)
-end
-
 # The three GO rays use the primary images only. Every KP image,
 # including a shifted image inside a narrow wedge, can be at a pole.
 function _wedge_offset_choices(terms,parent,threshold)

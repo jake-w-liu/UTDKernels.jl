@@ -10,7 +10,7 @@ using UTDKernels.FaceEdge: edge_residual_direct, edge_residual_first_order
 using UTDKernels.FaceEdge: coefficient_four_term, normalized_raw_score
 using UTDKernels.FaceEdge: geometric_defect_score, condition_number, angle_factor
 using UTDKernels.FaceEdge: edge_residual_hp, transition_F_hp
-using UTDKernels.FaceEdge: nint_kp, sinc_rad, BranchDomainError, kL, wedge_n, EIP4
+using UTDKernels.FaceEdge: nint_kp, BranchDomainError, kL, wedge_n, EIP4
 using UTDKernels.FaceEdge: wedge_go_terms, wedge_pair_terms, wedge_coefficients
 using UTDKernels.FaceEdge: wedge_total_field, wedge_pairs_hp
 using UTDKernels.FaceEdge: incident_shadow_active
@@ -125,8 +125,6 @@ const PI = π
         @test nint_kp(0.5) == 1
         @test nint_kp(-0.5) == -1
         @test nint_kp(2.0) == 2
-        @test abs(sinc_rad(0.0) - 1.0) < 1e-16
-        @test relerr(sinc_rad(1e-5), sin(1e-5) / 1e-5) < 1e-14
     end
 
     @testset "decomposition identities and four-term" begin

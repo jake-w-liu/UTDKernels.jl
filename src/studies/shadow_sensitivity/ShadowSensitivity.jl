@@ -82,11 +82,10 @@ function canonical_switch_reference(q::Real; precision::Integer=256)
     isfinite(q) || throw(ArgumentError("q must be finite"))
     precision >= 128 || throw(ArgumentError("precision must be at least 128 bits"))
     return setprecision(BigFloat, precision) do
-        qb = BigFloat(q)
-        iszero(qb) && return Complex{BigFloat}(BigFloat(0.5), BigFloat(0))
+        qb = UTDKernels._faddeeva_widen_bigfloat(q)
         tolerance = BigFloat(2)^(-precision ÷ 2)
-        integrand = t -> exp(-im * t * t)
-        integral, = quadgk(integrand, zero(qb), qb;
+        integrand = u -> qb * exp(-im * (qb*u)^2)
+        integral, = quadgk(integrand, BigFloat(0), BigFloat(1);
                             rtol=tolerance, atol=tolerance)
         Complex{BigFloat}(BigFloat(0.5), BigFloat(0)) +
             exp(im * BigFloat(π) / 4) / sqrt(BigFloat(π)) * integral
@@ -229,9 +228,7 @@ function halfplane_derivatives_reference(s::Real, kappa::Real;
     _validate_positive(step, "step")
     precision >= 128 || throw(ArgumentError("precision must be at least 128 bits"))
     return setprecision(BigFloat, precision) do
-        sb = BigFloat(s)
-        kap = BigFloat(kappa)
-        h = BigFloat(step)
+        sb, kap, h = UTDKernels._faddeeva_widen_bigfloat.((s, kappa, step))
         q0 = sqrt(2kap) * sin(sb / 2)
         tolerance = BigFloat(2)^(-precision ÷ 2)
         prefactor = exp(im * BigFloat(π) / 4) / sqrt(BigFloat(π))
@@ -239,8 +236,8 @@ function halfplane_derivatives_reference(s::Real, kappa::Real;
             coordinate = sb + offset * h
             q = sqrt(2kap) * sin(coordinate / 2)
             iszero(offset) && return zero(Complex{BigFloat})
-            integral, = quadgk(t -> exp(-im * t * t), q0, q;
-                                rtol=tolerance, atol=tolerance)
+            integral, = quadgk(u -> (q-q0)*exp(-im*(q0 + (q-q0)*u)^2),
+                                BigFloat(0), BigFloat(1); rtol=tolerance, atol=tolerance)
             prefactor * integral
         end
         fm2 = value(-2)
@@ -254,39 +251,44 @@ function halfplane_derivatives_reference(s::Real, kappa::Real;
     end
 end
 
+# A default coordinate parameter has the precision of the sample or grid.
+_coordinate_default(x, value) = oftype(float(zero(eltype(x))), value)
+
 """Smooth compact probe with optional odd component."""
-function bump_asymmetric(s::Real; radius::Real=0.8, alpha::Real=0.35)
+function bump_asymmetric(s::Real; radius::Real=_coordinate_default(s, 0.8),
+                         alpha::Real=_coordinate_default(s, 0.35))
     _validate_positive(radius, "radius")
     isfinite(s) || throw(ArgumentError("s must be finite"))
     isfinite(alpha) || throw(ArgumentError("alpha must be finite"))
     x = float(s) / float(radius)
-    abs(x) < 1 || return 0.0
+    abs(UTDKernels._primal_value(x)) < 1 || return zero(x + zero(float(alpha)))
     return (1 + float(alpha) * x) * exp(1 - inv(1 - x^2))
 end
 
-function bump_asymmetric(s::AbstractArray{<:Real}; radius::Real=0.8, alpha::Real=0.35)
+function bump_asymmetric(s::AbstractArray{<:Real}; radius::Real=_coordinate_default(s, 0.8),
+                         alpha::Real=_coordinate_default(s, 0.35))
     _validate_positive(radius, "radius")
     isfinite(alpha) || throw(ArgumentError("alpha must be finite"))
     return bump_asymmetric.(s; radius=radius, alpha=alpha)
 end
 
 """Quadratic coordinate `g(s) = s + gamma*s^2/2`."""
-function curved_coordinate(s::Real, gamma::Real=0.6)
+function curved_coordinate(s::Real, gamma::Real=_coordinate_default(s, 0.6))
     isfinite(s) || throw(ArgumentError("s must be finite"))
     isfinite(gamma) || throw(ArgumentError("gamma must be finite"))
     sf = float(s)
     gf = float(gamma)
-    value = sf + (0.5gf * sf) * sf
+    value = sf + (gf * (sf / 2)) * sf
     return real(_finite_result(value, "curved coordinate"))
 end
 
-function curved_coordinate(s::AbstractArray{<:Real}, gamma::Real=0.6)
+function curved_coordinate(s::AbstractArray{<:Real}, gamma::Real=_coordinate_default(s, 0.6))
     isfinite(gamma) || throw(ArgumentError("gamma must be finite"))
     return curved_coordinate.(s, Ref(gamma))
 end
 
 """Near-origin inverse of [`curved_coordinate`](@ref)."""
-function curved_inverse(y::Real, gamma::Real=0.6)
+function curved_inverse(y::Real, gamma::Real=_coordinate_default(y, 0.6))
     isfinite(y) || throw(ArgumentError("y must be finite"))
     isfinite(gamma) || throw(ArgumentError("gamma must be finite"))
     g = float(gamma)
@@ -313,7 +315,7 @@ function curved_inverse(y::Real, gamma::Real=0.6)
     return real(_finite_result(yf / ((1 + sqrt(discriminant)) / 2),"curved inverse"))
 end
 
-function curved_inverse(y::AbstractArray{<:Real}, gamma::Real=0.6)
+function curved_inverse(y::AbstractArray{<:Real}, gamma::Real=_coordinate_default(y, 0.6))
     isfinite(gamma) || throw(ArgumentError("gamma must be finite"))
     return curved_inverse.(y, Ref(gamma))
 end
@@ -423,7 +425,7 @@ function bandlimited_action(spectrum, xi, weights, kappa::Real;
                      float(weights[index]) * multiplier
         end
     end
-    return total / (2π)
+    return total / (2 * oftype(real(total), π))
 end
 
 """
@@ -555,8 +557,11 @@ function translated_gaussian_action(nu::Real, kappa::Real, sigma::Real)
     _validate_positive(sigma, "sigma")
     any(UTDKernels._number_contains_ad,(nu,kappa,sigma)) &&
         return _translated_gaussian_action_ad(nu,kappa,sigma)
-    kap = float(kappa)
-    sig = float(sigma)
+    # Keep the logarithmic decay calculation at least binary64, then round
+    # once to the promoted input type, as in the analytic derivative path.
+    T = promote_type(typeof(float(nu)), typeof(float(kappa)), typeof(float(sigma)))
+    W = promote_type(T, Float64)
+    kap, sig, nuf = W(kappa), W(sigma), W(nu)
     # With u^2 = 2*kappa*sigma^2, the exact action is
     #
     #   u / sqrt(1 + u^2) * exp(-nu^2*sigma^2 / (2*(1 + u^2))).
@@ -577,23 +582,23 @@ function translated_gaussian_action(nu::Real, kappa::Real, sigma::Real)
     else
         u / hypot(1.0, u)
     end
-    iszero(prefactor) && return 0.0
+    iszero(prefactor) && return zero(T)
 
-    nuf = float(nu)
     attenuation = 1.0
     if !iszero(nuf)
         log_decay = 2(log(abs(nuf)) + log(sig)) - log(2.0) - log_one_plus_u2
         if log_decay > log(floatmax(Float64))
-            return 0.0
+            return zero(T)
         end
         attenuation = exp(-exp(log_decay))
     end
-    return _finite_result(prefactor * attenuation, "translated Gaussian action")
+    return _finite_result(T(prefactor * attenuation), "translated Gaussian action")
 end
 
-function relative_error(value::Number, reference::Number; floor::Real=1e-30)
+function relative_error(value::Number, reference::Number;
+                        floor::Real=oftype(float(real(reference)) + 0f0, 1e-30))
     _validate_positive(floor, "floor")
-    return abs(value - reference) / max(abs(reference), float(floor))
+    return UTDKernels._normalized_difference(value, reference, reference, float(floor))
 end
 
 # One quadrature owner supplies public samples and the spectral integrator's
@@ -739,24 +744,7 @@ function spectral_moment(fun, lo::Real, hi::Real;
     return result
 end
 
-function fitted_log_slope(x, y)
-    length(x) == length(y) || throw(ArgumentError("x and y lengths must match"))
-    xx = Float64[]
-    yy = Float64[]
-    for (a, b) in zip(x, y)
-        if isfinite(a) && isfinite(b) && a > 0 && b > 0
-            push!(xx, log10(float(a)))
-            push!(yy, log10(float(b)))
-        end
-    end
-    length(xx) >= 2 || throw(ArgumentError("at least two positive finite samples are required"))
-    mean_x = sum(xx) / length(xx)
-    mean_y = sum(yy) / length(yy)
-    denominator = sum((value - mean_x)^2 for value in xx)
-    denominator > 0 || throw(ArgumentError("x samples must not all be equal"))
-    return sum((xx[i] - mean_x) * (yy[i] - mean_y)
-               for i in eachindex(xx)) / denominator
-end
+fitted_log_slope(x, y) = UTDKernels.NullUniform.fitted_log_slope(x, y)
 
 include("sommerfeld.jl")
 

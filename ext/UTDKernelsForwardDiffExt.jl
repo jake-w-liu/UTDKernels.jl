@@ -195,6 +195,20 @@ function UTDKernels._finite_edge_ordered_moments(a::D, b::D, k::D) where {D<:Dua
     return ntuple(n -> fixed[n] + (db[n] - da[n]), Val(3))
 end
 
+# The logarithmic moment of the integral is its derivative in the order.
+# The coordinate keeps its own partials, so mixed derivatives stay correct.
+@inline _order_shift(mu::Dual{T,V}) where {T,V} = Dual{T}(zero(V), partials(mu))
+
+function UTDKernels.continuous_order_transition(mu::Dual{T,V}, zeta::Number; kw...) where {T,V<:AbstractFloat}
+    slope = UTDKernels._continuous_order_parameter_derivative(value(mu), zeta; kw...)
+    return UTDKernels.continuous_order_transition(value(mu), zeta; kw...) + slope * _order_shift(mu)
+end
+
+function UTDKernels.scaled_continuous_order_transition(mu::Dual{T,V}, zeta::Real; kw...) where {T,V<:AbstractFloat}
+    slope = real(UTDKernels._continuous_order_parameter_derivative(value(mu), zeta; scaled=true, kw...))
+    return UTDKernels.scaled_continuous_order_transition(value(mu), zeta; kw...) + slope * _order_shift(mu)
+end
+
 # Differentiate F itself with the shared real derivative owner; its ordinary
 # primal uses the scalar value evaluator. Unsafe original germs recover before
 # derivative coefficients can underflow or overflow in native arithmetic.

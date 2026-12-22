@@ -80,12 +80,11 @@ const CONTINUOUS_ALLOC_COEFFICIENTS =
         @test_throws ArgumentError continuous_order_moment(
             1.0, Number[1.0], 1.0, 1.0, 0.0,
         )
-        @test_throws DomainError UTDKernels._continuous_order_utd_transition(
-            4097.0, 1e6,
-        )
-        @test_throws ArgumentError ForwardDiff.derivative(
-            order -> real(continuous_order_transition(order, 0.2)), 1.2,
-        )
+        @test_throws ArgumentError ForwardDiff.derivative(1.2) do outer
+            ForwardDiff.derivative(
+                order -> real(continuous_order_transition(order, 0.2)), outer,
+            )
+        end
         @test_throws DomainError continuous_order_transition(-1.0, Float64[])
         @test_throws DomainError continuous_order_transition(
             1.0, Float64[]; rtol=0,
@@ -176,9 +175,6 @@ const CONTINUOUS_ALLOC_COEFFICIENTS =
             @test _continuous_relative_error(
                 value, exp(zeta^2) * erfc(-zeta),
             ) < 3e-14
-        end
-        for X in (0.0, 0.1, 0.7, 2.0, 8.0, 1e6)
-            @test UTDKernels._continuous_order_utd_transition(1.0, X) == F_utd(X)
         end
     end
 
@@ -307,94 +303,50 @@ const CONTINUOUS_ALLOC_COEFFICIENTS =
         end
     end
 
-    @testset "differential, order, and order-sensitivity identities" begin
-        step = 2e-5
-        for mu in (0.5, 1.0, 1.6, 2.4), zeta in (-2.0, -0.3, 0.8, 2.0)
-            finite_difference = (
-                continuous_order_transition(mu, zeta + step) -
-                continuous_order_transition(mu, zeta - step)
-            ) / (2step)
-            @test _continuous_relative_error(
-                UTDKernels._continuous_order_coordinate_derivative(mu, zeta),
-                finite_difference; floor=1e-12,
-            ) < 3e-8
-        end
+    @testset "recurrence and derivatives in order and coordinate" begin
         for mu in (0.4, 0.9, 1.7, 2.6), zeta in (-2.0, 0.0, 1.4)
+            # Integration by parts links neighboring orders through r.
+            r = gamma((mu + 1) / 2) / gamma(mu / 2)
+            adjacent = continuous_order_transition(mu + 1, zeta)
             @test _continuous_relative_error(
-                UTDKernels._continuous_order_recurrence(mu, zeta),
+                continuous_order_transition(mu, zeta) + 2zeta * r / mu * adjacent,
                 continuous_order_transition(mu + 2, zeta),
             ) < 5e-12
+            @test ForwardDiff.derivative(
+                z -> real(continuous_order_transition(mu, z)), zeta,
+            ) ≈ 2r * real(adjacent) rtol=5e-12
         end
-        second_step = 1e-4
-        for mu in (0.4, 1.0, 2.1), zeta in (-1.4, 0.2, 1.5)
-            center = continuous_order_transition(mu, zeta)
-            finite_difference = (
-                continuous_order_transition(mu, zeta + second_step) - 2center +
-                continuous_order_transition(mu, zeta - second_step)
-            ) / second_step^2
-            @test _continuous_relative_error(
-                UTDKernels._continuous_order_second_coordinate_derivative(mu, zeta),
-                finite_difference; floor=1e-10,
-            ) < 4e-6
+        for T in (Float32, Float64), mu in T.((0.05, 0.4, 1.2, 2.6, 12, 42)),
+            zeta in T.((-12, -5, -2, -0.3, 0.9, 5, 20))
+            value, slope = scaled_continuous_order_series(mu, zeta)
+            f(order) = scaled_continuous_order_transition(order, zeta)
+            tolerance = T === Float32 ? 2e-5 : 4e-13
+            @test abs(f(mu) - value) <= tolerance * value + floatmin(T)
+            @test abs(ForwardDiff.derivative(f, mu) - slope) <=
+                  tolerance * (value + abs(slope)) + floatmin(T)
         end
-        order_step = 2e-5
-        for mu in (0.4, 0.8, 1.3, 2.2), zeta in (-1.2, 0.0, 0.9)
-            finite_difference = (
-                continuous_order_transition(mu + order_step, zeta) -
-                continuous_order_transition(mu - order_step, zeta)
-            ) / (2order_step)
-            derivative = UTDKernels._continuous_order_parameter_derivative(mu, zeta)
-            if iszero(zeta)
-                @test derivative == 0.0im
-                @test abs(finite_difference) < 1e-10
-            else
-                @test _continuous_relative_error(
-                    derivative, finite_difference; floor=2e-9,
-                ) < 3e-7
-            end
-        end
+        plain(order) = real(continuous_order_transition(order, -1.7))
+        value, slope = exp(big(1.7)^2) .* scaled_continuous_order_series(26.0, -1.7)
+        @test plain(26.0) ≈ value rtol=4e-13
+        @test ForwardDiff.derivative(plain, 26.0) ≈ slope rtol=4e-13
         for T in (Float32, Float64), mu in T.((0.3, 1.2, 5.0))
-            mixed_first = ForwardDiff.derivative(zero(T)) do coordinate
-                real(UTDKernels._continuous_order_parameter_derivative(
-                    mu, coordinate,
-                ))
+            # At zero coordinate the mixed derivative is a digamma difference.
+            mixed = ForwardDiff.derivative(zero(T)) do zeta
+                ForwardDiff.derivative(order -> real(continuous_order_transition(order, zeta)), mu)
             end
             reference = setprecision(BigFloat, 256) do
                 order = BigFloat(mu)
                 ratio = 2gamma((order + 1) / 2) / gamma(order / 2)
-                T(ratio * (
-                    digamma((order + 1) / 2) - digamma(order / 2)
-                ) / 2)
+                T(ratio * (digamma((order + 1) / 2) - digamma(order / 2)) / 2)
             end
-            @test mixed_first ≈ reference rtol=T(8) * eps(T)
-            mixed_second = ForwardDiff.derivative(zero(T)) do outer
-                ForwardDiff.derivative(outer) do coordinate
-                    real(UTDKernels._continuous_order_parameter_derivative(
-                        mu, coordinate,
-                    ))
-                end
-            end
-            @test mixed_second == T(2)
+            @test mixed isa T
+            @test mixed ≈ reference rtol=T(8) * eps(T)
         end
-        @test_throws ArgumentError ForwardDiff.derivative(0.0) do outer
-            ForwardDiff.derivative(outer) do middle
-                ForwardDiff.derivative(middle) do coordinate
-                    real(UTDKernels._continuous_order_parameter_derivative(
-                        0.3, coordinate,
-                    ))
-                end
-            end
-        end
-        @test_throws ArgumentError ForwardDiff.derivative(0.2) do outer
-            ForwardDiff.derivative(outer) do coordinate
-                real(UTDKernels._continuous_order_parameter_derivative(
-                    1.2, coordinate,
-                ))
-            end
-        end
+        orders = ForwardDiff.derivative(order -> real.(continuous_order_transition(order, [0.2, 0.9])), 1.3)
+        @test orders == [ForwardDiff.derivative(order -> real(continuous_order_transition(order, z)), 1.3) for z in (0.2, 0.9)]
     end
 
-    @testset "scaled and UTD-normalized branches" begin
+    @testset "scaled saddle branch" begin
         for mu in (0.5, 1.0, 2.0), zeta in (-3.0, 0.0, 3.0)
             expected = exp(-zeta^2) * real(
                 continuous_order_transition(mu, zeta),
@@ -497,37 +449,6 @@ const CONTINUOUS_ALLOC_COEFFICIENTS =
             end
             @test derivative ≈ reference rtol=3f-6
         end
-
-        mu = 4.0
-        X = 16.0
-        t = cispi(0.25) * sqrt(X)
-        overlap = sqrt(pi) * cispi(mu / 4) / gamma((mu + 1) / 2) *
-                  X^(mu / 2) * continuous_order_transition(mu, -t)
-        @test _continuous_relative_error(
-            UTDKernels._continuous_order_utd_transition(mu, X), overlap,
-        ) < 4e-12
-        @test _continuous_relative_error(
-            UTDKernels._continuous_order_utd_transition(100.0, 1e6),
-            0.999996684045889 + 0.0025249969824810715im,
-        ) < 4e-13
-        @test _continuous_relative_error(
-            UTDKernels._continuous_order_utd_transition(400.0, 1e6),
-            0.9991880592695962 + 0.04008892858311313im,
-        ) < 4e-12
-        @test _continuous_relative_error(
-            UTDKernels._continuous_order_utd_transition(1000.0, 1e8),
-            0.99999685621728 + 0.0025024973565497437im,
-        ) < 4e-12
-        @test _continuous_relative_error(
-            UTDKernels._continuous_order_utd_transition(10.0, 1e100),
-            1.0 + 2.75e-99im,
-        ) < 4e-14
-        @test_throws DomainError UTDKernels._continuous_order_utd_transition(
-            4.0, 16.0; rtol=1e-15, atol=1e-15, maxevals=63,
-        )
-        @test_throws DomainError UTDKernels._continuous_order_utd_transition(
-            1.0, -1.0,
-        )
     end
 
     @testset "analytic-amplitude hierarchy and cubic correction" begin
@@ -584,21 +505,18 @@ const CONTINUOUS_ALLOC_COEFFICIENTS =
         value64 = continuous_order_transition(1.2, 0.4 + 0.3im)
         @test _continuous_relative_error(ComplexF64(value32), value64) < 3e-5
 
+        # dC_μ/dζ = 2 Γ((μ+1)/2)/Γ(μ/2) C_{μ+1}
+        slope(zeta) = 2gamma(1.1) / gamma(0.6) * continuous_order_transition(2.2, zeta)
         derivative = ForwardDiff.derivative(0.4) do coordinate
             real(continuous_order_transition(1.2, coordinate + 0.3im))
         end
-        expected = real(
-            UTDKernels._continuous_order_coordinate_derivative(1.2, 0.4 + 0.3im),
-        )
-        @test derivative ≈ expected rtol=3e-8 atol=3e-10
+        @test derivative ≈ real(slope(0.4 + 0.3im)) rtol=3e-8 atol=3e-10
 
         scaled_derivative = ForwardDiff.derivative(0.4) do coordinate
             scaled_continuous_order_transition(1.2, coordinate)
         end
         value = continuous_order_transition(1.2, 0.4)
-        value_derivative =
-            UTDKernels._continuous_order_coordinate_derivative(1.2, 0.4)
-        scaled_expected = real(exp(-0.4^2) * (value_derivative - 0.8value))
+        scaled_expected = real(exp(-0.4^2) * (slope(0.4) - 0.8value))
         @test scaled_derivative ≈ scaled_expected rtol=3e-8 atol=3e-10
 
         # The exact-coalescence value is one, but a zero-primal Dual must keep
@@ -770,16 +688,6 @@ const CONTINUOUS_ALLOC_COEFFICIENTS =
                 )
             @test ForwardDiff.partials(real(value), 1) == reference
         end
-
-        gamma_value32 = UTDKernels._continuous_order_utd_transition(
-            400.0f0, 1.0f6,
-        )
-        gamma_reference64 = UTDKernels._continuous_order_utd_transition(
-            400.0, 1.0e6,
-        )
-        @test _continuous_relative_error(
-            ComplexF64(gamma_value32), gamma_reference64,
-        ) < 3f-6
 
         extreme_moment = continuous_order_moment(
             100.0, 64, 1e300, 1e-300, 0.0, 1.0,

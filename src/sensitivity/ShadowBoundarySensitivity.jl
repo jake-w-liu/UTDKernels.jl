@@ -571,23 +571,6 @@ function shadow_sensitivity_kernel(s::AbstractArray{<:Real}, kappa::Real)
     return map(value -> shadow_sensitivity_kernel(value, kappa), s)
 end
 
-@inline function _shadow_multiplier_phase(xi::Real, kappa::Real)
-    frequency, parameter, R = _shadow_real_values(xi, kappa)
-    _shadow_positive(parameter, kappa, "kappa")
-    work_frequency = _shadow_work_value(frequency, R)
-    work_parameter = _shadow_work_value(parameter, R)
-    scaled_frequency = (work_frequency / sqrt(work_parameter)) / 2
-    _number_isfinite(scaled_frequency) || throw(DomainError(
-        scaled_frequency,
-        "scaled Fourier frequency is outside the active numeric range",
-    ))
-    phase = scaled_frequency * scaled_frequency
-    _number_isfinite(phase) || throw(DomainError(
-        phase, "quadratic Fourier phase is outside the active numeric range",
-    ))
-    return phase, typeof(complex(zero(frequency)))
-end
-
 function _shadow_exact_multiplier(xi::Real, kappa::Real)
     frequency, parameter, R = _shadow_real_values(xi, kappa)
     _shadow_positive(parameter, kappa, "kappa")
@@ -1142,26 +1125,6 @@ function _shadow_remainder_ad_wide(
         "shadow-sensitivity remainder derivative exceeds the active range",
     ))
     return result
-end
-
-function _shadow_remainder_zero_primal(
-    bandwidth::Real,
-    parameter::Real,
-    mass::Real,
-    retained_order::Int,
-)
-    value = mass
-    @inbounds for index in 1:retained_order
-        value *= bandwidth
-        value *= bandwidth
-        value /= 4one(parameter)
-        value /= parameter
-        value /= index
-    end
-    _number_isfinite(value) || throw(DomainError(
-        value, "shadow-sensitivity remainder derivative exceeds the active range",
-    ))
-    return value
 end
 
 function _shadow_remainder_wide(

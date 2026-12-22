@@ -110,14 +110,6 @@ function transition_derivatives(x::Real)
     return UTDKernels._F_utd_derivatives3(x)
 end
 
-function sinc_rad(x::Real)
-    if abs(x) < 1e-4
-        x2 = x * x
-        return 1.0 - x2 / 6.0 + x2^2 / 120.0 - x2^3 / 5040.0
-    end
-    return sin(x) / x
-end
-
 """Nearest integer with half-away-from-zero ties."""
 nint_kp(x::Real) = x >= 0 ? Int(floor(x + oftype(x, 0.5))) :
                             Int(ceil(x - oftype(x, 0.5)))

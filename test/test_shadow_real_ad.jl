@@ -82,6 +82,36 @@ end
     @test_throws DomainError SS.translated_gaussian_action(ForwardDiff.Dual(0.,Inf),8.,.8)
 end
 
+@testset "Float32 receiver coordinates and actions" begin
+    x, k = .25f0, 4f0
+    @test SS.curved_inverse(SS.curved_coordinate([x])) ≈ Float32[x]
+    @test SS.curved_coordinate(x) isa Float32
+    @test SS.curved_inverse(x) isa Float32
+    @test SS.bump_asymmetric([x, 1f0]) isa Vector{Float32}
+    window(s) = SS.receiver_window(s, 0f0, .5f0)
+    slope = ForwardDiff.derivative(window, x)
+    @test slope isa Float32
+    @test slope ≈ (-32/9)*exp(-1/3) rtol=4eps(Float32)
+    g = SS.translated_gaussian_action(x, k, .5f0)
+    @test g isa Float32
+    @test g ≈ sqrt(2/3)*exp(-1/384) rtol=4eps(Float32)
+    @test SS.bandlimited_action([1f0], [0f0], [2f0], k) === complex(inv(Float32(π)))
+    @test eltype(SS.sommerfeld_branch_jets(2, k, -1, x, 3f0)) === ComplexF32
+    for T in (Float32, Float64), seed in (-one(T), one(T))
+        # Leibniz rule when a moving endpoint coincides with the origin.
+        q = ForwardDiff.Dual(zero(T),seed)
+        left = SS.composite_phase_quadrature(one,-T(.6),q,T(6.25))
+        right = SS.composite_phase_quadrature(one,q,T(.6),T(6.25))
+        exact = seed * sqrt(T(6.25)/T(π)) * cispi(T(.25))
+        for (integral, expected) in ((left,exact),(right,-exact))
+            @test complex(ForwardDiff.partials.(reim(integral),1)...) ≈ expected rtol=64eps(T)
+        end
+    end
+    integral = SS.composite_phase_quadrature((s::Float32) -> one(s), -x, x, k)
+    @test integral isa ComplexF32
+    @test integral ≈ shadow_switch(.5) - shadow_switch(-.5) rtol=4eps(Float32)
+end
+
 @testset "Public receiver panel policy" begin
     @test SS.default_receiver_panels(4.)==1600
     @test SS.default_receiver_panels(100.)==4000

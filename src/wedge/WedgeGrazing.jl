@@ -1092,15 +1092,6 @@ function _farfield_pec_DsDh(wedge::Wedge, phi, h, k)
     return _checked_coefficients(C * acc_ds, C * acc_g)
 end
 
-function _grazing_fail(wedge, ang, k, L, report, on_fail::Symbol)
-    on_fail in (:error, :four_term) ||
-        throw(ArgumentError("on_fail must be :error or :four_term"))
-    if on_fail === :four_term
-        return pec_wedge_DsDh(wedge, ang, k, L)
-    end
-    throw(GrazingDomainError(report.reason))
-end
-
 """
     pec_wedge_DsDh_grazing(wedge, ang, k, L;
         order=8,

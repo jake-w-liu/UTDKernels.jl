@@ -44,12 +44,14 @@ function canonical_quadrature(
     nodes, weights = cached_hermite_rule(n)
     scale = sqrt(k_value)
     total = zero(z_value + k_value)
+    C = typeof(total)
     @inbounds for index in eachindex(nodes)
-        value = amplitude(nodes[index] / scale)
+        value = amplitude(oftype(scale, nodes[index]) / scale)
         value isa Number || throw(ArgumentError("amplitude must return a number"))
+        C = promote_type(C, typeof(value))
         total += weights[index] *
                  _as_complex(value, "amplitude value") /
                  (z_value - nodes[index])
     end
-    return im / pi * total
+    return C(im / pi * total)
 end

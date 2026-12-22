@@ -21,7 +21,8 @@ function composite_phase_quadrature(
     order::Integer=16,
     max_panels::Integer=DEFAULT_MAX_PANELS,
 )
-    isfinite(lo) && isfinite(hi) && lo < hi || throw(ArgumentError(
+    l, h = UTDKernels._primal_value.((lo, hi))
+    isfinite(lo) && isfinite(hi) && l < h || throw(ArgumentError(
         "quadrature requires finite lo < hi",
     ))
     _validate_positive(kappa, "kappa")
@@ -29,18 +30,23 @@ function composite_phase_quadrature(
     1 <= order <= typemax(Int) || throw(ArgumentError("order must be a positive representable Int"))
     8 <= max_panels <= typemax(Int) || throw(ArgumentError("max_panels must be a representable Int of at least 8"))
     nodes, weights = gausslegendre(order)
-    sample = _validate_finite(amplitude(lo / 2 + hi / 2), "amplitude value")
+    center = lo / 2 + hi / 2
+    sample = _validate_finite(amplitude(center), "amplitude value")
     parameter = float(kappa)
     increment = float(phase_increment)
+    sample_type = promote_type(typeof(sample), typeof(parameter), typeof(center))
 
     function side(a::Real, b::Real)
-        a == b && return zero(complex(parameter) + sample)
-        positive = b > 0
-        low = min(abs(a), abs(b))
-        high = max(abs(a), abs(b))
+        # Use the primal sign to choose the side. At zero the original
+        # endpoint carries the Leibniz boundary term, including its sign.
+        positive = UTDKernels._primal_value(b) > 0
+        low, high = positive ? (a, b) : (-b, -a)
         span_root = UTDKernels._scaled_sqrt_product(high-low, high, 1+low/high)
-        panels = _panel_count(parameter, span_root, increment, max_panels)
-        total = zero(complex(parameter) + sample)
+        panels = _panel_count(UTDKernels._primal_value(parameter),
+                              UTDKernels._primal_value(span_root),
+                              UTDKernels._primal_value(increment), max_panels)
+        T = sample_type
+        total = zero(T)
         for panel in 1:panels
             if positive
                 left = panel == 1 ? low : hypot(low, span_root*sqrt((panel-1)/panels))
@@ -51,21 +57,24 @@ function composite_phase_quadrature(
             end
             midpoint = (left + right) / 2
             halfwidth = (right - left) / 2
-            subtotal = zero(complex(parameter) + sample)
+            subtotal = zero(T)
             for index in eachindex(nodes)
                 y = midpoint + halfwidth * nodes[index]
-                value = amplitude(y)
+                # Wide weights and phases must not change callback dispatch.
+                value = amplitude(oftype(center, y))
                 _validate_finite(value, "amplitude value")
+                T = promote_type(T, typeof(value))
                 subtotal += weights[index] *
                             scaled_kernel(y, parameter) * value
             end
             total += halfwidth * subtotal
         end
-        return total
+        return total, T
     end
 
-    total = zero(complex(parameter) + sample)
-    lo < 0 && (total += side(float(lo), min(float(hi), 0.0)))
-    hi > 0 && (total += side(max(float(lo), 0.0), float(hi)))
-    return _finite_result(total, "composite phase integral")
+    empty = (zero(sample_type), sample_type)
+    neg, L = l < 0 ? side(float(lo), h <= 0 ? float(hi) : zero(center)) : empty
+    pos, R = h > 0 ? side(l >= 0 ? float(lo) : zero(center), float(hi)) : empty
+    result = convert(promote_type(L, R), neg + pos)
+    return _finite_result(result, "composite phase integral")
 end

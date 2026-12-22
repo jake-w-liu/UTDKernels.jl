@@ -1,6 +1,6 @@
 using HypergeometricFunctions: _₁F₁
 using QuadGK: quadgk
-using SpecialFunctions: gamma
+using SpecialFunctions: digamma, gamma
 
 function _continuous_oracle_big(mu::Real, zeta::Number; precision::Int=256)
     return setprecision(BigFloat, precision) do
@@ -220,4 +220,23 @@ function _continuous_log_slope(x, y)
     mx = sum(lx) / length(lx)
     my = sum(ly) / length(ly)
     return sum((lx .- mx) .* (ly .- my)) / sum(abs2, lx .- mx)
+end
+
+# The transition is entire, sum((2z)^n / n! * gamma((m+n)/2) / gamma(m/2)). Its
+# derivative in m weights each term by half a digamma difference.
+function scaled_continuous_order_series(mu, zeta)
+    return setprecision(BigFloat, 320 + ceil(Int, 4zeta^2)) do
+        m, z = big(mu), big(zeta)
+        term = [one(m), 2z * gamma((m + 1) / 2) / gamma(m / 2)]
+        weight = [zero(m), digamma((m + 1) / 2) - digamma(m / 2)]
+        value, slope = sum(term), term[2] * weight[2]
+        for n in 0:ceil(Int, 8zeta^2 + 400)
+            j = mod1(n + 1, 2)
+            term[j] *= 2z^2 * (m + n) / ((n + 1) * (n + 2))
+            weight[j] += 2 / (m + n)
+            value += term[j]
+            slope += term[j] * weight[j]
+        end
+        exp(-z^2) .* (value, slope / 2)
+    end
 end

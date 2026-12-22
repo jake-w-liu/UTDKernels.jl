@@ -26,6 +26,18 @@ end
     return x
 end
 
+# A complex difference may overflow even when the normalized error
+# is small. A common binary scale preserves both the ratio and its floor.
+@inline function _normalized_difference(value, reference, scale, floor)
+    a, b, c = promote(float(value), float(reference), float(scale))
+    R = typeof(_primal_value(real(a)))
+    peak(x) = max(abs(_primal_value(real(x))), abs(_primal_value(imag(x))))
+    if max(peak(a),peak(b),peak(c)) > floatmax(R)/4
+        return abs(a/4 - b/4) / max(abs(c/4), floor/4)
+    end
+    return abs(a-b) / max(abs(c),floor)
+end
+
 # Exact seam identity must use the primal value, not a tolerance that would
 # reclassify nearby periodic angles.
 @inline _primal_iszero(x::Real) = iszero(_primal_value(x))

@@ -87,6 +87,36 @@ scaled = scaled_continuous_order_transition(1.0, 30.0)
 scaled
 ```
 
+## Derivatives in the order
+
+ForwardDiff differentiates both functions in the coordinate and, to first
+order, in ``\mu``. The derivative in ``\mu`` is a logarithmic moment of the same
+integral,
+
+```math
+\frac{\partial\mathcal B_\mu}{\partial\mu}=\frac{2}{\Gamma(\mu/2)}
+\int_0^\infty u^{\mu-1}\left[\ln u-\tfrac12\psi(\mu/2)\right]
+\exp(-u^2+2\zeta u)\,du,
+```
+
+where ``\psi`` is the digamma function. The bracket changes sign, so the
+quadrature error of this derivative is certified against the size of the
+transition as well as its own. At ``\zeta=0`` the transition equals one for every
+order and the derivative vanishes.
+
+```@example continuous-order
+using ForwardDiff
+
+slope = ForwardDiff.derivative(1.7) do mu
+    scaled_continuous_order_transition(mu, 0.8)
+end
+step = 1e-5
+difference = (scaled_continuous_order_transition(1.7 + step, 0.8) -
+              scaled_continuous_order_transition(1.7 - step, 0.8)) / 2step
+@assert isapprox(slope, difference; rtol=1e-8)
+slope
+```
+
 ## Analytic-amplitude moments
 
 For local endpoint order ``\nu``, positive ``k`` and quadratic curvature
@@ -127,10 +157,19 @@ widened to binary32. First-order ForwardDiff coordinates propagate through a
 fixed general-order quadrature route, and both the unscaled and scaled
 coordinate derivatives are covered by independent identities. Nested
 coordinate differentiation is accepted only for exact closed members and is
-otherwise rejected. Endpoint-order differentiation is a
-separate logarithmic-moment calculation; automatic differentiation of
-``\mu``, ``k``, ``h``, or ``\tau`` is rejected instead of silently converting
-to binary64. Extreme but representable coordinate derivatives and mixed
+otherwise rejected. The order ``\mu`` accepts first derivatives in both
+transition functions, also together with a derivative in the coordinate.
+`continuous_order_moment` rejects automatic differentiation of ``\nu``, ``k``,
+``h``, and ``\tau`` instead of silently converting to binary64. Its derivatives
+in the physical scales are moments of a higher order,
+
+```math
+\frac{\partial J}{\partial\tau}=ik\,J\big|_{\nu+1},\qquad
+\frac{\partial J}{\partial h}=-\frac{ik}{2}J\big|_{\nu+2},\qquad
+\frac{\partial J}{\partial k}=i\tau\,J\big|_{\nu+1}-\frac{ih}{2}J\big|_{\nu+2}.
+```
+
+Extreme but representable coordinate derivatives and mixed
 coordinate/order sensitivities use complete bounded quadrature before
 conversion. Dual amplitude coefficients are supported; a coefficient-vector
 hierarchy containing them is assembled wholly in the bounded wide path so
