@@ -87,6 +87,17 @@ end
             @test slope ≈ (f(a+h) - f(a-h))/(2h) atol=2e-8
         end
     end
+    # A receiver on a face has the limit of the exterior field.
+    for T in (Float32, Float64), (p, i) in ((zero(T), T(.75)), (zero(T), T(4)), (2T(π), T(5)), (2T(π), T(1))),
+        pol in (:soft, :hard), tol in (nothing, T(.025))
+        k = T(6.25)
+        total = NU.wedge_go(k, p, i, 2, pol; pv_tol=tol) +
+                NU.wedge_diffracted_model(k, p, i, 2, pol; pv_tol=tol)
+        @test total ≈ sommerfeld(k, p, i, pol)[1] atol=64eps(T)
+    end
+    for n in (1.2, 1.5), (p, q) in ((0.0, 1e-9), (n*π, n*π-1e-9)), i in (0.6, 2.3), pol in (:soft, :hard)
+        @test NU.wedge_diffracted(6.25, p, i, n, pol) ≈ NU.wedge_diffracted(6.25, q, i, n, pol) atol=1e-7
+    end
     # Reflecting the wedge in its bisector exchanges the faces. More than
     # half a turn from the source neither face sends a direct ray.
     for n in (1.25, 1.5, 1.9), p in (0.2, 1.3, 2.9), i in (0.4, 2.2, 3.7), pol in (:soft, :hard)

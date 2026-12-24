@@ -166,7 +166,8 @@ end
 
 Geometrical-optics part of the wedge field for a source at φ_i with faces
 at φ = 0 and φ = Nπ.  Covers the incident wave and single reflections off
-lit faces.  With `half_weight=false` each constituent is counted only
+lit faces.  An observer on a face receives the limit from the exterior.
+With `half_weight=false` each constituent is counted only
 strictly inside its lit sector (the boundary value itself is not
 assigned).  With `half_weight=true` the symmetric half-residue boundary
 convention is applied: a constituent exactly on its transition boundary
@@ -211,7 +212,7 @@ function _wedge_go(Krho, phi, phi_i, N, polarization, half_weight, pv_tol)
     # Accumulate the phases in at least binary64.
     k, p, i, n = (Krho, p, i, n) .+ 0.0
     u = zero(complex(zero(k) * p))
-    0 < x < h*t || return u
+    0 <= x <= h*t || return u
     w = weight(direct)
     u += w * cis(k * cos(p-i))
     sign = polarization === :soft ? -1 : 1
