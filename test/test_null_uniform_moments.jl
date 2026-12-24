@@ -190,6 +190,22 @@ const NULL_ALLOC_BASE = ComplexF64[1.0, 0.2, -0.05]
         end
     end
 
+    @testset "a hierarchy that cancels exactly" begin
+        # At z=0 the odd moments are W_m = -(i/pi)*mu_(m-1), with
+        # mu_4 = 3mu_0/4 and mu_6 = 15mu_0/8.
+        for R in (Float32, Float64)
+            k, z = one(R), zero(Complex{R})
+            @test null_uniform_transition(k, z, R[0, 3, 0, 0, 0, -4]) == 0
+            @test null_uniform_transition(k, z, R[0, 15, 0, 0, 0, 0, 0, -8]) == 0
+            @test shifted_null_transition(k, z, zero(R), 1, R[3, 0, 0, 0, -4]) == 0
+        end
+        # The slope of 3k^(-1/2)*W_1 - 4k^(-5/2)*W_5 at k=1 is 6W_1.
+        slope = ForwardDiff.derivative(1.0) do k
+            null_uniform_transition(k, 0.0im, [0.0, 3.0, 0.0, 0.0, 0.0, -4.0])
+        end
+        @test slope ≈ -6im / sqrt(pi) rtol=4eps()
+    end
+
     @testset "shifted-null binomial basis" begin
         k = 900.0
         z = 0.6 + 0.5im

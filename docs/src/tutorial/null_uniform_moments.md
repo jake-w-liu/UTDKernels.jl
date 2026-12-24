@@ -86,10 +86,11 @@ summation, and skips exact-zero terms before scale multiplication. A zero,
 subnormal, or non-finite iterated scale or completed term is reconstructed
 from the stored `k` and integer order in a bounded wide workspace. If a moment
 or shifted basis loses range, or if the final hierarchy is ill-conditioned,
-the complete hierarchy is recomputed from the stored inputs in successively
-bounded 256-, 512-, and 1024-bit workspaces. Recovery is accepted only when
+the complete hierarchy is recomputed from the stored inputs in workspaces of
+256 bits and more, up to 8192 bits. Recovery is accepted only when
 two workspaces round every requested value and AD coefficient to the same
-binary result, independently of an AD package's equality rules. It does not copy the
+binary result, independently of an AD package's equality rules. A hierarchy
+that cancels exactly therefore returns zero. It does not copy the
 coefficient array. An optional `order` limits the retained coefficient order.
 Empty coefficients return zero after the common scalar, control, and explicit
 order checks have run.

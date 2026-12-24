@@ -684,7 +684,10 @@ function _null_stable_wide_result(
     context::AbstractString,
 ) where {C<:Number,F}
     previous = nothing
-    @inbounds for work_precision in (256, 512, _NULL_MOMENT_MAX_RECOVERY_BITS)
+    # A hierarchy that cancels exactly leaves a rounding residue. It vanishes
+    # in binary64 only beyond 1074 bits, where two workspaces agree on zero.
+    @inbounds for work_precision in
+        (256, 512, _NULL_MOMENT_MAX_RECOVERY_BITS, 2048, 4096, _SHADOW_MAX_PHASE_WORK_BITS)
         wide_result = setprecision(BigFloat, work_precision) do
             evaluate()
         end
@@ -697,7 +700,7 @@ function _null_stable_wide_result(
     end
     throw(ArgumentError(
         "$context did not stabilize within the bounded " *
-        "$_NULL_MOMENT_MAX_RECOVERY_BITS-bit workspace",
+        "$_SHADOW_MAX_PHASE_WORK_BITS-bit workspace",
     ))
 end
 
