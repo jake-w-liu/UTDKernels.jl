@@ -53,8 +53,8 @@ struct BoundaryGeometry{T<:Real}
     L::T
     function BoundaryGeometry(eps::Real, Delta::Real, k::Real, L::Real)
         e, d, kv, lv = promote(float(eps), float(Delta), float(k), float(L))
-        UTDKernels._number_isfinite(e) && e >= 0 || throw(ArgumentError("eps must be finite and nonnegative"))
-        UTDKernels._number_isfinite(d) && 0 <= d < UTDKernels._typed_pi(d) || throw(ArgumentError("Delta must lie in [0, pi)"))
+        UTDKernels._number_isfinite(e) && UTDKernels._primal_value(e) >= 0 || throw(ArgumentError("eps must be finite and nonnegative"))
+        UTDKernels._number_isfinite(d) && 0 <= UTDKernels._primal_value(d) < UTDKernels._typed_pi(d) || throw(ArgumentError("Delta must lie in [0, pi)"))
         UTDKernels._number_isfinite(kv) && kv > 0 || throw(ArgumentError("k must be finite and positive"))
         UTDKernels._number_isfinite(lv) && lv > 0 || throw(ArgumentError("L must be finite and positive"))
         isfinite(kv * lv) && kv * lv > 0 || throw(ArgumentError(
@@ -208,7 +208,7 @@ recovered by subtracting two rounded angles near pi/2. The one-argument
 form derives `eps = n - 1` itself and is intended for `n` away from 1.
 """
 function angle_factor(n::Real, eps::Real)
-    (isfinite(n) && n > 1 && isfinite(eps) && eps >= 0) ||
+    (isfinite(n) && UTDKernels._primal_value(n) > 1 && isfinite(eps) && UTDKernels._primal_value(eps) >= 0) ||
         throw(DomainError((n, eps),
             "angle factor requires finite n > 1 and finite eps >= 0"))
     return tan(pi * eps / (2n)) / n

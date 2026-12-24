@@ -73,7 +73,7 @@ Intrinsic PEC wedge coefficient on the equal-azimuth exterior bisector.
 function intrinsic_coefficient(delta::Real, k::Real, L::Real)
     all(isfinite, (delta, k, L)) && delta > 0 && k > 0 && L > 0 ||
         throw(ArgumentError("delta, k, and L must be positive and finite"))
-    delta <= UTDKernels._typed_pi(delta) || throw(ArgumentError("delta must not exceed pi"))
+    UTDKernels._primal_value(delta) <= UTDKernels._typed_pi(delta) || throw(ArgumentError("delta must not exceed pi"))
     return intrinsic_seam_coefficient(delta, k, L)
 end
 
@@ -96,7 +96,7 @@ Exact ratio `D_e / (A delta)`, independent of `k` and `L`.
 function local_bias_factor(delta::Real)
     isfinite(delta) && delta > 0 ||
         throw(ArgumentError("delta must be positive and finite"))
-    delta <= UTDKernels._typed_pi(delta) || throw(ArgumentError("delta must not exceed pi"))
+    UTDKernels._primal_value(delta) <= UTDKernels._typed_pi(delta) || throw(ArgumentError("delta must not exceed pi"))
     return UTDKernels._curvature_local_bias(delta)
 end
 

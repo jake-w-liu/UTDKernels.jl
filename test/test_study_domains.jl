@@ -393,4 +393,43 @@ end
     @test predicted≈reference rtol=2e-13 atol=2e-14
     @test_throws DomainError S.misfit_local_jets(1e308,.8,.8+pi,.8)
 end
+
+@testset "A closed domain limit accepts both directions of a derivative" begin
+    # A half-plane has n=2 and a turning angle of pi. A one-sided difference
+    # gives the slope there. A seed may only scale this slope.
+    C=UTDKernels.CurvatureMeasure
+    rays=((1.,0.),(1.,0.),(cos(2.),sin(2.)),(cos(.7),sin(.7)))
+    for (f,x) in ((n->real(F.wedge_coefficients(2.,.7,n,30.,2.).Ds),2.),
+                  (n->F.wedge_total_field(2.,.7,n,3.,2.,:hard)|>imag,2.),
+                  (n->F.wedge_cartesian_detunings(2.,.7,n,rays...)[1],2.),
+                  (C.local_bias_factor,Float64(pi)),
+                  (d->real(C.intrinsic_coefficient(d,30.,2.)),Float64(pi)))
+        h=1e-6
+        slope=(3f(x)-4f(x-h)+f(x-2h))/2h
+        for s in (-1.,1.)
+            value=f(ForwardDiff.Dual(x,s))
+            @test ForwardDiff.value(value)==f(x)
+            @test ForwardDiff.partials(value,1)≈s*slope rtol=1e-6
+        end
+    end
+    for s in (-1.,1.)
+        zero_live=ForwardDiff.Dual(0.,s);two_live=ForwardDiff.Dual(2.,s)
+        @test F.incident_shadow_active(1.3,two_live,30.,2.,.1+.1im)==F.incident_shadow_active(1.3,2.,30.,2.,.1+.1im)
+        @test F.incident_shadow_active(1.3,1.5,30.,2.,.1+.1im;kla_guard=zero_live,field_tol=zero_live,incident_amplitude=zero_live)==
+            F.incident_shadow_active(1.3,1.5,30.,2.,.1+.1im;kla_guard=0.,field_tol=0.,incident_amplitude=0.)
+        face=F.face_transition(F.BoundaryGeometry(zero_live,.3,30.,2.))
+        @test ForwardDiff.value(real(face))≈real(F.face_transition(F.BoundaryGeometry(0.,.3,30.,2.)))
+        @test ForwardDiff.partials(S.bandlimit_remainder_bound(zero_live,3.,1,2.),1)==0
+        # A zero range stays outside, and so does a point beyond the limit.
+        @test_throws ArgumentError C.MonostaticAssembly.incident_cylindrical_wave(zero_live,2.)
+        @test_throws ArgumentError N.wedge_go(zero_live,2.,.7,2,:soft)
+        @test_throws ArgumentError N.wedge_go(3.,2.,.7,zero_live,:soft)
+        @test_throws DomainError F.angle_factor(ForwardDiff.Dual(1.,s),0.)
+        for (n,k,s) in ((zero_live,30.,2.),(1.5,zero_live,2.),(1.5,30.,zero_live))
+            @test_throws ArgumentError F.incident_shadow_active(1.3,n,k,s,.1+.1im)
+        end
+        @test_throws ArgumentError F.wedge_coefficients(2.,.7,ForwardDiff.Dual(nextfloat(2.),s),30.,2.)
+        @test_throws ArgumentError C.local_bias_factor(ForwardDiff.Dual(nextfloat(Float64(pi)),s))
+    end
+end
 end

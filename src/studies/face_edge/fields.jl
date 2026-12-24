@@ -111,7 +111,7 @@ transition limits share the parent kernel. Optional Cartesian `detunings`
 supply stable local cotangent offsets from the actual edge geometry.
 """
 function wedge_pair_terms(phi::Real, phip::Real, n::Real, k::Real, L::Real; detunings=nothing)
-    all(isfinite,(phi,phip,n,k)) && 0 < n <= 2 && k > 0 || throw(ArgumentError("angles and n must be finite, 0 < n <= 2, and k positive and finite"))
+    all(isfinite,(phi,phip,n,k)) && 0 < UTDKernels._primal_value(n) <= 2 && k > 0 || throw(ArgumentError("angles and n must be finite, 0 < n <= 2, and k positive and finite"))
     L > 0 && (isfinite(L) || isinf(L)) || throw(ArgumentError("L must be positive and finite or +Inf"))
     phi, phip, n = _field_angles(phi, phip, n, detunings)
     terms = UTDKernels._pec_four_terms(phi, phip, n)
@@ -235,11 +235,12 @@ function incident_shadow_active(delta::Real, n::Real, k::Real, s::Real,
                                 kla_guard::Real=INCIDENT_KLA_GUARD,
                                 field_tol::Real=INCIDENT_FIELD_TOL,
                                 incident_amplitude::Real=1)
-    all(UTDKernels._number_isfinite, (delta,n,k,s)) && 0<n<=2 && k>0 && s>0 ||
+    all(UTDKernels._number_isfinite, (delta,n,k,s)) && 0<UTDKernels._primal_value(n)<=2 &&
+        min(UTDKernels._primal_value(k),UTDKernels._primal_value(s))>0 ||
         throw(ArgumentError("finite delta, 0 < n <= 2, and positive finite k,s are required"))
     UTDKernels._number_isfinite(De) || throw(ArgumentError("incident coefficient must be finite"))
     all(UTDKernels._number_isfinite,(kla_guard,field_tol,incident_amplitude)) &&
-        kla_guard>=0 && field_tol>=0 && incident_amplitude>=0 ||
+        all(x->UTDKernels._primal_value(x)>=0,(kla_guard,field_tol,incident_amplitude)) ||
         throw(ArgumentError("incident guard, field tolerance and amplitude must be finite and nonnegative"))
     _incident_omission_exceeds(De,s,incident_amplitude,field_tol) && return true
     d,nv,kv,sv=promote(UTDKernels._primal_value.((float(delta),float(n),float(k),float(s)))...)
@@ -288,7 +289,8 @@ function wedge_total_field(phi::Real, phip::Real, n::Real, k::Real,
 end
 
 function _cylinder_controls(k, a, rho, phi, beta, pol, M)
-    all(isfinite, (k, a, rho, phi, beta)) && k > 0 && a > 0 && rho >= a ||
+    all(isfinite, (k, a, rho, phi, beta)) && k > 0 && a > 0 &&
+        UTDKernels._primal_value(rho) >= UTDKernels._primal_value(a) ||
         throw(ArgumentError("require finite k>0, a>0, rho>=a, and finite angles"))
     pol in (:soft, :hard) || throw(ArgumentError("pol must be :soft or :hard"))
     ka, kr = k * a, k * rho
@@ -716,7 +718,7 @@ function _polygon_wide_offset(j,base,tip,point,source,n,Nj)
 end
 
 function _validate_wedge_cartesian(phi,phip,n,face0,facen,observer,source)
-    all(isfinite,(phi,phip,n)) && 0<n<=2 || throw(ArgumentError("wedge angles and index must be finite with 0<n<=2"))
+    all(isfinite,(phi,phip,n)) && 0<UTDKernels._primal_value(n)<=2 || throw(ArgumentError("wedge angles and index must be finite with 0<n<=2"))
     all(v -> length(v)==2 && all(isfinite,v),(face0,facen,observer,source)) || throw(ArgumentError("Cartesian edge directions must contain two finite components"))
     all(v -> max(abs(v[1]),abs(v[2]))>0,(face0,facen,observer,source)) || throw(ArgumentError("Cartesian edge directions must be nonzero"))
     return nothing

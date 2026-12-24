@@ -127,7 +127,7 @@ function monostatic_seam_geometry(
         cross_z = tin[1] * tout[2] - tin[2] * tout[1]
         dot_e = tin[1] * tout[1] + tin[2] * tout[2]
         delta = atan(cross_z, dot_e)
-        delta > 0 ||
+        UTDKernels._primal_value(delta) > 0 ||
             throw(ArgumentError("polygon must be strictly convex and counterclockwise"))
         alpha = pi + delta
         # Exterior wedge bisector: the face rays from the vertex are -tin and
@@ -153,7 +153,8 @@ function monostatic_seam_geometry(
             throw(DomainError((theta,delta,alpha,rho,eta,phi_kp),
                 "seam geometry exceeds the active numeric range"))
         push!(seams, MonostaticSeam{T}(
-            theta, delta, alpha, rho, eta, phi_kp, 0 < phi_kp < alpha,
+            theta, delta, alpha, rho, eta, phi_kp,
+            0 < UTDKernels._primal_value(phi_kp) < UTDKernels._primal_value(alpha),
         ))
     end
     UTDKernels._study_validate_ccw_turns([s.delta for s in seams])
@@ -239,7 +240,8 @@ with the `exp(+i omega t)` convention.
 """
 function incident_cylindrical_wave(k::Real, rho::Real)
     k,rho=promote(float(k),float(rho))
-    UTDKernels._number_isfinite(k) && UTDKernels._number_isfinite(rho) && k > 0 && rho > 0 ||
+    UTDKernels._number_isfinite(k) && UTDKernels._number_isfinite(rho) &&
+        min(UTDKernels._primal_value(k), UTDKernels._primal_value(rho)) > 0 ||
         throw(ArgumentError("k and rho must be positive and finite"))
     phase=k*rho
     radius=UTDKernels._primal_value(rho)
@@ -433,7 +435,7 @@ function cylinder_line_source_scattered(
     args=Base.front(values)
     all(UTDKernels._number_isfinite, args) ||
         throw(ArgumentError("all inputs must be finite"))
-    k > 0 && a > 0 && rho >= a && d_src >= a ||
+    k > 0 && a > 0 && min(UTDKernels._primal_value(rho), UTDKernels._primal_value(d_src)) >= UTDKernels._primal_value(a) ||
         throw(ArgumentError("require k > 0, a > 0, rho >= a, d_src >= a"))
     bc in (:soft, :hard) ||
         throw(ArgumentError("bc must be :soft or :hard"))

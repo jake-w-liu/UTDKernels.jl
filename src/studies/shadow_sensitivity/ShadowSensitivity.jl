@@ -436,11 +436,11 @@ Finite-bandwidth Taylor remainder bound. `spectral_l1` is
 """
 function bandlimit_remainder_bound(omega::Real, kappa::Real, order_M::Integer,
                                    spectral_l1::Real)
-    isfinite(omega) && omega >= 0 ||
+    isfinite(omega) && UTDKernels._primal_value(omega) >= 0 ||
         throw(ArgumentError("omega must be finite and nonnegative"))
     _validate_positive(kappa, "kappa")
     order_M >= 1 || throw(ArgumentError("order_M must be at least one"))
-    isfinite(spectral_l1) && spectral_l1 >= 0 ||
+    isfinite(spectral_l1) && UTDKernels._primal_value(spectral_l1) >= 0 ||
         throw(ArgumentError("spectral_l1 must be finite and nonnegative"))
     return UTDKernels._shadow_sensitivity_remainder_bound(
         omega, kappa, order_M, spectral_l1,

@@ -131,7 +131,7 @@ end
 function _wedge_series(Krho, phi, phi_i, N, polarization; rtol=1e-13, mmax=200_000)
     polarization in (:soft, :hard) ||
         throw(ArgumentError("polarization must be :soft or :hard"))
-    all(isfinite,(Krho,phi,phi_i,N)) && Krho>0 && N>0 || throw(ArgumentError("finite angles and positive finite Krho,N are required"))
+    all(isfinite,(Krho,phi,phi_i,N)) && min(UTDKernels._primal_value(Krho),UTDKernels._primal_value(N))>0 || throw(ArgumentError("finite angles and positive finite Krho,N are required"))
     isfinite(rtol) && rtol>0 || throw(ArgumentError("rtol must be positive and finite"))
     mmax>=1 || throw(ArgumentError("mmax must be positive"))
     soft = polarization === :soft
@@ -185,7 +185,7 @@ end
 
 function _wedge_go(Krho, phi, phi_i, N, polarization, half_weight, pv_tol)
     polarization in (:soft,:hard) || throw(ArgumentError("polarization must be :soft or :hard"))
-    all(isfinite,(Krho,phi,phi_i,N)) && Krho>0 && N>0 || throw(ArgumentError("finite angles and positive finite Krho,N are required"))
+    all(isfinite,(Krho,phi,phi_i,N)) && min(UTDKernels._primal_value(Krho),UTDKernels._primal_value(N))>0 || throw(ArgumentError("finite angles and positive finite Krho,N are required"))
     _check_pv(pv_tol)
     h = UTDKernels._primal_value(N)
     h == 2 || pv_tol === nothing ||
