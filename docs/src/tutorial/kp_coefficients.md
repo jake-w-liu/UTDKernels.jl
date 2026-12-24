@@ -502,9 +502,9 @@ Implementation note:
 - The kernel uses Julia's nearest-integer `round` (`src/wedge/WedgeGeometry.jl`).
 - At exact half-integer ties, different historical codes may choose different
   tie-breaking rules.
-- In this package's regularised coefficient evaluation, those tie cases occur on
-  exact transition sets and are numerically invariant in bundled validation
-  sweeps.
+- At a tie ``\psi_j`` is an odd multiple of ``\pi/2``. The cotangent vanishes
+  and both integers give the same ``a_j=2\sin^2(n\pi/2)``, so the choice does
+  not change the coefficient.
 
 **Origin from the steepest descent**: ``N_j`` is the integer ``m`` for which the pole ``z_p = -\beta_j + 2\pi n m`` is closest to the saddle point. This is equivalent to rounding ``(\beta_j \pm \pi)/(2n\pi)`` to the nearest integer. At the exact boundary, the rounding is exact: ``N_j = m``.
 
@@ -766,10 +766,10 @@ The most important property of UTD is that the **total field** ``u^{\text{GO}} +
 
 At the ISB (say ``\phi - \phi' = \pi``), let ``\varepsilon`` denote the small angular deviation from the exact boundary:
 
-- The geometrical-optics field ``u^{\text{GO}}`` drops by ``-\frac{1}{2}e^{-ik\rho}`` (the incident field switches off; at the ISB, ``\cos(\phi-\phi') = -1``).
+- The geometrical-optics field ``u^{\text{GO}}`` drops from ``e^{-ik\rho}`` to zero (the incident field switches off; at the ISB, ``\cos(\phi-\phi') = -1``).
 - The singular cotangent term ``\cot(\psi_j)`` diverges as ``\pm 2n/\varepsilon``.
 - The transition function ``F(X_j)`` vanishes as ``\sqrt{\pi k\rho/2}\;e^{+i\pi/4}\,|\varepsilon|`` (since ``X_j = k\rho\,a_j \approx k\rho\,\varepsilon^2/2``).
 - The product ``\cot(\psi_j) \cdot F(X_j)`` tends to a finite limit ``\pm n\sqrt{2\pi k\rho}\;e^{+i\pi/4}`` (the ``\pm`` gives opposite signs from the two sides of the boundary; cf. Balanis Eq. 13-82).
-- Combined with the prefactor ``C(k,n)`` and ``e^{-ik\rho}/\sqrt{\rho}``, the diffracted field jumps by exactly ``+\frac{1}{2}e^{-ik\rho}``, cancelling the GO discontinuity.
+- Combined with the prefactor ``C(k,n)`` and ``e^{-ik\rho}/\sqrt{\rho}``, the diffracted field changes from ``-\frac{1}{2}e^{-ik\rho}`` to ``+\frac{1}{2}e^{-ik\rho}``, which cancels the GO discontinuity.
 
 This is the fundamental achievement of UTD over GTD: the transition function ``F`` was specifically designed (via the Pauli--Clemmow method) to produce this exact cancellation.

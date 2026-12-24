@@ -214,7 +214,7 @@ the branch point and agree with finite differences along the selected sheet.
 
 ### The problem
 
-The KP terms are periodic in the wedge angle interval, so `phi` and `phi + m*alpha` are physically equivalent after wrapping. However, at grazing incidence (``\phi' \approx 0`` or ``\phi' \approx \alpha``), the angular difference ``\beta^- = \phi - \phi'`` can map two equivalent directions to opposite sides of the interval seam (``0 \leftrightarrow \alpha``), causing artificial jumps in intermediate diffraction terms.
+The kernel wraps `phi` and `phip` into ``[0,\alpha)``. For a half-plane this is the physical period ``2\pi``. For any other wedge, an angle outside of this interval is no direction in the exterior region, and the wrapped value is only a convention. At grazing incidence (``\phi' \approx 0`` or ``\phi' \approx \alpha``), the angular difference ``\beta^- = \phi - \phi'`` can map two equivalent directions to opposite sides of the interval seam (``0 \leftrightarrow \alpha``), causing artificial jumps in intermediate diffraction terms.
 
 ### The solution: use a differentiable face-local angle at grazing
 

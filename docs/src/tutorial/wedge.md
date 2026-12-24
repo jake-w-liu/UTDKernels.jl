@@ -255,7 +255,7 @@ d3 = Distances(1.0, 3.0)
 println("s=1, s'=3:   L = $(effective_L(d3))")    # 0.75
 ```
 
-**Physical interpretation**: ``L`` measures the effective distance from the edge in a way that accounts for the curvature of the incident wavefront. When the source is close to the edge (``s'`` small), the transition region is narrower than for a plane wave.
+**Physical interpretation**: ``L`` measures the effective distance from the edge in a way that accounts for the curvature of the incident wavefront. When the source is close to the edge (``s'`` small), the transition region is wider than for a plane wave.
 
 ## UTD diffracted field
 

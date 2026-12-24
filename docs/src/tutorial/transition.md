@@ -10,7 +10,7 @@ chapter derives three equivalent representations from the Fresnel integral.
 
 In the geometrical theory of diffraction (GTD), the diffracted field is proportional to ``\cot(\psi_j)`` --- a function that diverges at shadow and reflection boundaries. GTD therefore fails at precisely the locations where the diffracted field is most important.
 
-UTD fixes this by multiplying each cotangent term by a transition function ``F(X_j)``, where ``X_j = k L a_j`` measures the **optical path difference** between the direct and diffracted rays in units of the wavelength. When the observer is:
+UTD fixes this by multiplying each cotangent term by a transition function ``F(X_j)``, where ``X_j = k L a_j`` measures the **optical path difference** between the direct and diffracted rays as a phase in radians. When the observer is:
 
 - **Far from a boundary** (``X_j \gg 1``): ``F(X_j) \to 1``, recovering the GTD result.
 - **Near a boundary** (``X_j \ll 1``): ``F(X_j) \to 0``, taming the cotangent singularity.
