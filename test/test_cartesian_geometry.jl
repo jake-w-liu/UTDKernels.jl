@@ -662,4 +662,33 @@ end
         @test iszero(f(4e-168,UTDKernels.Wedge(pi/4),1e168,1e168))
     end
 end
+
+@testset "Radial motion keeps its zero angular derivative" begin
+    # The angle between two rays does not depend on their lengths. The radial
+    # coefficient cancels, so two workspaces share none of its digits.
+    for T in (Float64,BigFloat), t in (T(.05),T(.3),T(1.2)), side in (-1,1)
+        a=(cos(t),sin(t));b=(-a[1],-a[2]*(1+12side*eps(T)))
+        angle(r)=F.signed_angle2(a,(r*b[1],r*b[2]))
+        @test sign(angle(one(T)))==-side
+        @test abs(ForwardDiff.derivative(angle,one(T)))<1e-60
+        @test abs(ForwardDiff.derivative(r->ForwardDiff.derivative(angle,r),one(T)))<1e-60
+        @test ForwardDiff.derivative(x->F.signed_angle2((x*a[1],a[2]),b),one(T))≈a[1]*a[2] rtol=64eps(T)
+    end
+    for n in (1.2,1.5,2.), q in (.1,.4,1.1), e in (-4e-16,4e-16)
+        p=q+pi+e
+        p<n*pi || continue
+        offset(r)=F.wedge_cartesian_detunings(p,q,n,(1.,0.),(cospi(n),sinpi(n)),
+            (r*cos(p),r*sin(p)),(cos(q),sin(q)))[2]
+        @test abs(ForwardDiff.derivative(offset,1.))<1e-60
+        @test abs(ForwardDiff.derivative(r->ForwardDiff.derivative(offset,r),1.))<1e-60
+    end
+    # Turning all rays together does not change an offset either.
+    for n in (1.2,1.5,2.), q in (.1,.4,1.1), (j,center) in ((2,q+pi),(4,pi-q)), e in (-8e-16,8e-16)
+        p=center+e
+        p<n*pi || continue
+        ray(t,w)=(cos(t+w),sin(t+w))
+        turned(w)=F.wedge_cartesian_detunings(p,q,n,ray(0.,w),ray(n*pi,w),ray(p,w),ray(q,w))[j]
+        @test abs(ForwardDiff.derivative(turned,0.))<1e-60
+    end
+end
 end

@@ -228,6 +228,23 @@ _number_isequal_all(a::AbstractArray{<:Number},b::AbstractArray{<:Number})=
 _number_isequal_all(a::NamedTuple,b::NamedTuple)=
     keys(a)==keys(b) && all(_number_isequal_all(x,y) for (x,y) in zip(values(a),values(b)))
 
+# Two workspaces cannot agree on the digits of a coefficient that cancels to
+# zero, because its rounding residue shrinks with the working precision. In
+# the widest workspace accept such a coefficient if it vanishes in the output
+# type, or if both residues are negligible against the largest coefficient of
+# the same number. `bits` is the precision of the narrower workspace.
+function _scalar_wide_leaves(x::Real)
+    hasproperty(x,:partials) || return (x,)
+    return (_scalar_wide_leaves(getproperty(x,:value))...,
+            Iterators.flatten(_scalar_wide_leaves.(Tuple(getproperty(x,:partials))))...)
+end
+function _number_settled(value::Number,previous::Number,bits::Int)
+    a=(_scalar_wide_leaves(real(value))...,_scalar_wide_leaves(imag(value))...)
+    b=(_scalar_wide_leaves(real(previous))...,_scalar_wide_leaves(imag(previous))...)
+    bound=ldexp(BigFloat(maximum(abs,a)),-(bits÷2))
+    return all(((x,y),)->x==y || iszero(x) || max(abs(x),abs(y))<=bound,zip(a,b))
+end
+
 @inline function _sin_over_argument(value::Real)
     primal = abs(_primal_value(value))
     ad = _number_contains_ad(value)

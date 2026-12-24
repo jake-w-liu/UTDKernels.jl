@@ -158,6 +158,7 @@ function _shadow_stable_wide_value(
         _SHADOW_MAX_PHASE_WORK_BITS,
     )
     previous = nothing
+    previous_precision = 0
     last_result = nothing
     @inbounds for work_precision in unique(work_precisions)
         wide_result = setprecision(builder, BigFloat, work_precision)
@@ -166,9 +167,12 @@ function _shadow_stable_wide_value(
         converted::C = convert(C, projected)
         last_result = converted
         if _number_isfinite(converted)
-            previous !== nothing && _number_isequal_all(converted, previous) &&
+            previous !== nothing && (_number_isequal_all(converted, previous) ||
+                work_precision == _SHADOW_MAX_PHASE_WORK_BITS &&
+                _number_settled(converted, previous, previous_precision)) &&
                 return converted
             previous = converted
+            previous_precision = work_precision
         end
     end
     last_result !== nothing && !_number_isfinite(last_result) &&
