@@ -1608,12 +1608,26 @@ function wedge_DsDh(
     face::Symbol=:auto,
     convention::PhasorConvention=EXP_IWT,
 )
-    if Li == Lro == Lrn && Rs == -1 && Rh == +1
-        return wedge_DsDh(
+    unit_value(z, sign) = _primal_value(real(z)) == sign && _primal_iszero(imag(z))
+    if _primal_value(Li) == _primal_value(Lro) == _primal_value(Lrn) &&
+       unit_value(Rs, -1) && unit_value(Rh, +1)
+        common = wedge_DsDh(
             wedge, ang, k, Li;
             grazing_switch, order, quadrature_rtol, quadrature_atol, max_order,
             transition_margin, x_margin, branch_margin, face, convention,
         )
+        a, b, c = promote(Li, Lro, Lrn)
+        _number_isequal_all(a, b) && _number_isequal_all(a, c) &&
+            _scalar_exact_zero(Rs + 1) && _scalar_exact_zero(Rh - 1) && return common
+        # The distances or the signs agree in value but carry different
+        # derivatives. The route and the value follow the common distance. The
+        # two four-term sums below have the same value, and their difference
+        # supplies the missing derivatives.
+        moving = pec_wedge_DsDh(wedge, ang, k, Li, Lro, Lrn; Rs, Rh, convention)
+        fixed = pec_wedge_DsDh(wedge, ang, k, Li, Li, Li; convention)
+        tangent(z) = complex(real(z) - _primal_value(real(z)), imag(z) - _primal_value(imag(z)))
+        return _checked_coefficients(common[1] + tangent(moving[1] - fixed[1]),
+                                     common[2] + tangent(moving[2] - fixed[2]))
     end
     custom_router_controls =
         grazing_switch != 1.0e-2 || order != 8 ||
