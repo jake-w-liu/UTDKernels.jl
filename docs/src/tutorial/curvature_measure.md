@@ -23,9 +23,9 @@ and the exact normalized local bias is
 \qquad n=1+\frac{\delta}{\pi}.
 ```
 
-The implementation evaluates the small-angle series before subtraction loses
-``\beta-1``. It accepts finite ``0<\delta\leq\pi`` and finite positive `k` and
-`L`.
+The implementation uses ``\sin x/x`` with ``x=\delta/(2n)``, so the bias and
+its derivatives stay accurate for small angles. It accepts finite
+``0<\delta\leq\pi`` and finite positive `k` and `L`.
 
 ## Supplied turning measures
 

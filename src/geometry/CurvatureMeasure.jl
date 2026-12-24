@@ -42,14 +42,12 @@ end
 @inline function _curvature_local_bias(turning_angle::Real)
     value = float(turning_angle)
     _validate_curvature_turning_angle(value)
-    base_type = typeof(float(_primal_value(value)))
-    if _primal_value(value) <= cbrt(eps(base_type))
-        return _curvature_local_bias_series(value)
-    end
     pi_value = zero(value) + _typed_pi(value)
     n = one(value) + value / pi_value
     local_angle = value / (2n)
-    return (tan(local_angle) / local_angle) / n^2
+    # sin(x)/x keeps its derivatives as x → 0. A quotient of tan(x) by x, or
+    # a series cut off at second order, loses the higher ones.
+    return _sin_over_argument(local_angle) / cos(local_angle) / n^2
 end
 
 @inline function _curvature_seam_parameters(turning_angle::Real, k::Real, L::Real)

@@ -103,6 +103,16 @@ const CURVATURE_ALLOC_AMPLITUDES = ComplexF64[
                 UTDKernels._curvature_local_bias_series(turning)
             ) < 2e-9
         end
+        # With b=d/(2n) and n=1+d/pi, tan(b)/(b*n^2) has the Taylor series
+        # 1-2d/pi+(3/pi^2+1/12)d^2-(4/pi^3+1/(3pi))d^3+O(d^4).
+        slope(f) = x -> ForwardDiff.derivative(f, x)
+        first_slope = slope(UTDKernels._curvature_local_bias)
+        for (T, turning) in ((Float64, 1e-12), (Float64, 1e-9), (Float64, 7e-6), (Float32, 1f-6))
+            small = max(20abs(turning), 64eps(T))
+            @test first_slope(T(turning)) ≈ -2 / pi rtol=small
+            @test slope(first_slope)(T(turning)) ≈ 6 / pi^2 + 1 / 6 rtol=small
+            @test slope(slope(first_slope))(T(turning)) ≈ -24 / pi^3 - 2 / pi rtol=small
+        end
     end
 
     @testset "circular harmonic and Bessel alias oracle" begin
