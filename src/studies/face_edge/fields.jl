@@ -467,13 +467,13 @@ symmetric.
 """
 function vertex_lit(p::PolygonScatterer, j::Int, beta_src::Real)
     UTDKernels._number_isfinite(beta_src) || throw(ArgumentError("source bearing must be finite"))
-    return _polygon_ray_parts(_polygon_facet_sides(p,p.verts[j],_dir(beta_src)),j,:lit) > 0
+    return _polygon_vertex_faces(p,j,p.verts[j],_dir(beta_src),:lit)
 end
 
 function vertex_visible(p::PolygonScatterer, j::Int, point)
     w = vertex_wedge(p, j)
     bearing = UTDKernels._study_angle2(_polygon_receiver(w.r,point)...)
-    return _polygon_ray_parts(_polygon_facet_sides(p,point,_dir(bearing)),j,:front) > 0
+    return _polygon_vertex_faces(p,j,point,_dir(bearing),:front)
 end
 
 """Facet between vertices f and f+1: midpoint, unit outward normal."""
@@ -657,28 +657,33 @@ end
 # are rounded. Within this rounding the wave runs along the facet and the
 # receiver lies in line with it. An integer or rational receiver keeps its exact
 # side of a facet with integer endpoints. Other endpoints can be rounded.
-function _polygon_facet_sides(p,point,d_src)
+_polygon_facet_sides(p,point,d_src)=map(f->_polygon_facet_side(p,f,point,d_src),eachindex(p.verts))
+
+function _polygon_facet_side(p,f,point,d_src)
     exact=all(v->UTDKernels._primal_value(v) isa Union{Integer,Rational},(point[1],point[2]))
     x=_polygon_component.(UTDKernels._primal_value.((point[1],point[2])))
     y,s=map(v->float.(UTDKernels._primal_value.((v[1],v[2]))),(point,d_src))
     extent(v)=max(abs(v[1]),abs(v[2]))
     rounding(u,v)=8max(UTDKernels._kp_angular_eps(u[1]),UTDKernels._kp_angular_eps(v[1]))
-    return map(eachindex(p.verts)) do f
-        a=UTDKernels._primal_value.(p.verts[f])
-        b=UTDKernels._primal_value.(p.verts[mod1(f+1,length(p.verts))])
-        t=UTDKernels._study_unit_direction2(a,b)
-        chord=UTDKernels._study_distance2(a,b)
-        sine=s[1]*t[2]-s[2]*t[1]
-        lit=abs(sine)<=rounding(a,s)*(1+max(extent(a),extent(b))/chord) ? 0 : Int(sign(sine))
-        # Each vertex moves the line at the receiver in proportion to the
-        # other part of the chord. Measure from the nearer vertex.
-        along=((y[1]-a[1])*t[1]+(y[2]-a[2])*t[2])/chord
-        base=along>1/2 ? b : a
-        distance=(y[1]-base[1])*t[2]-(y[2]-base[2])*t[1]
-        reach=extent(y)+abs(1-along)*extent(a)+abs(along)*extent(b)
-        contact=!(exact && all(isinteger,(a...,b...))) && abs(distance)<=rounding(a,y)*reach
-        (;lit,front=contact ? 0 : -_polygon_cross_sign(b,a,x,a))
-    end
+    a=UTDKernels._primal_value.(p.verts[f])
+    b=UTDKernels._primal_value.(p.verts[mod1(f+1,length(p.verts))])
+    t=UTDKernels._study_unit_direction2(a,b)
+    chord=UTDKernels._study_distance2(a,b)
+    sine=s[1]*t[2]-s[2]*t[1]
+    lit=abs(sine)<=rounding(a,s)*(1+max(extent(a),extent(b))/chord) ? 0 : Int(sign(sine))
+    # Each vertex moves the line at the receiver in proportion to the
+    # other part of the chord. Measure from the nearer vertex.
+    along=((y[1]-a[1])*t[1]+(y[2]-a[2])*t[2])/chord
+    base=along>1/2 ? b : a
+    distance=(y[1]-base[1])*t[2]-(y[2]-base[2])*t[1]
+    reach=extent(y)+abs(1-along)*extent(a)+abs(along)*extent(b)
+    contact=!(exact && all(isinteger,(a...,b...))) && abs(distance)<=rounding(a,y)*reach
+    return (;lit,front=contact ? 0 : -_polygon_cross_sign(b,a,x,a))
+end
+
+# A vertex is lit, or it sees the receiver, unless both of its facets face away.
+_polygon_vertex_faces(p,j,point,d_src,leg)=any((j-1,j)) do f
+    getproperty(_polygon_facet_side(p,mod1(f,length(p.verts)),point,d_src),leg)>=0
 end
 
 # Number of equal parts into which the ray between vertex j and the source
@@ -709,9 +714,17 @@ recorded facet anchor. A receiver on a facet, within the rounding of its
 coordinates, sees both rays. A wave along a facet is one direct ray there.
 """
 function polygon_go_rays(p::PolygonScatterer, point, beta_src::Real)
+    d_src = _polygon_source(point, beta_src)
+    return _polygon_go_rays(p, point, d_src, _polygon_facet_sides(p, point, d_src))
+end
+
+function _polygon_source(point, beta_src)
     length(point)==2 && all(UTDKernels._number_isfinite, (point[1], point[2], beta_src)) ||
         throw(ArgumentError("point and source bearing must be finite"))
-    d_src = _dir(beta_src)
+    return _dir(beta_src)
+end
+
+function _polygon_go_rays(p, point, d_src, sides)
     x=UTDKernels._primal_value.((point[1],point[2]))
     s=UTDKernels._primal_value.(d_src)
     fd0 = facet_data(p, firstindex(p.verts))
@@ -719,7 +732,6 @@ function polygon_go_rays(p::PolygonScatterer, point, beta_src::Real)
     r0 = (d_src[1]-2nd0*fd0.n[1], d_src[2]-2nd0*fd0.n[2])
     template = (; facet=firstindex(p.verts), normal=fd0.n, anchor=fd0.a, source_bearing=r0)
     reflections = typeof(template)[]
-    sides = _polygon_facet_sides(p, point, d_src)
     plane = _polygon_plane(sides)
     for f in eachindex(p.verts)
         f == plane && continue
@@ -1164,10 +1176,13 @@ arriving from bearing `beta_src` (d_src points toward the source), for
 """
 function polygon_go(p::PolygonScatterer, point, beta_src::Real, k::Real,
                     pol::Symbol)
+    return _polygon_go(polygon_go_rays(p, point, beta_src), point, beta_src, k, pol)
+end
+
+function _polygon_go(rays, point, beta_src, k, pol)
     isfinite(k) && UTDKernels._primal_value(k) > 0 || throw(ArgumentError("k must be positive and finite"))
     R = pol === :soft ? -1 : pol === :hard ? 1 : throw(ArgumentError("pol must be :soft or :hard"))
     d_src = _dir(beta_src)
-    rays = polygon_go_rays(p, point, beta_src)
     u = rays.direct ? UTDKernels._cis_product(k,d_src[1]*point[1]+d_src[2]*point[2]) :
         zero(complex(k + beta_src + point[1] + point[2]))
     for ray in rays.reflections
@@ -1200,10 +1215,10 @@ function polygon_total(p::PolygonScatterer, point, beta_src::Real,
     nv = length(p.verts)
     modes isa Symbol || length(modes) == nv || throw(ArgumentError("modes must match polygon vertices"))
     all(m -> m in (:full, :preserve, :preserve_reflection, :delete), modes isa Symbol ? (modes,) : modes) || throw(ArgumentError("unknown edge treatment mode"))
-    u = polygon_go(p, point, beta_src, k, pol)
-    d_src = _dir(beta_src)
+    d_src = _polygon_source(point, beta_src)
     sides = _polygon_facet_sides(p, point, d_src)
     plane = _polygon_plane(sides)
+    u = _polygon_go(_polygon_go_rays(p, point, d_src, sides), point, beta_src, k, pol)
     for j in 1:nv
         mode = modes isa Symbol ? modes : modes[j]
         mode === :delete && continue

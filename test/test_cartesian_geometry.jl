@@ -323,6 +323,17 @@ end
     end
 end
 
+# One vertex needs its two facets. Its cost must not grow with the polygon.
+_lit_bytes(p)=@allocated UTDKernels.FaceEdge.vertex_lit(p,1,.3)
+_visible_bytes(p)=@allocated UTDKernels.FaceEdge.vertex_visible(p,1,(2.,.1))
+@testset "The cost of one vertex does not depend on the number of sides" begin
+    small,large=UTDKernels.FaceEdge.regular_polygon.((8,512),1.)
+    for bytes in (_lit_bytes,_visible_bytes)
+        bytes(small)
+        @test bytes(large)<=bytes(small)
+    end
+end
+
 @testset "Reflected endpoints retain the original point differences" begin
     firstfacet(p,x)=any(r->r.facet==1,F.polygon_go_rays(p,x,0.).reflections)
     # The first facet reflects vertically down from the origin. At r=1
