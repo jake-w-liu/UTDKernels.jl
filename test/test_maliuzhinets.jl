@@ -40,6 +40,23 @@ using UTDKernels
             recurrence = cot((w - 2Phi) / 2 + π / 4) * psi_Phi(w - 4Phi, Phi)
             @test direct ≈ recurrence rtol=2e-12 atol=0
         end
+        # With a complex argument the slow tail turns through many periods.
+        # After one step of the recurrence the trapezoidal rule converges
+        # exponentially, because the integrand is even and analytic.
+        for delta in (1.0e-2, 3.0e-3, 1.0e-3), height in (2.0, 8.0, 20.0)
+            w = complex(strip - delta, height)
+            reference = setprecision(BigFloat, 128) do
+                P, z, h = big(Phi), Complex{BigFloat}(w), big(1) / 32
+                factor = cot((z - 2P) / 2 + big(pi) / 4)
+                z -= 4P
+                total = sum(1:2000; init=z^2 / 8P) do m
+                    2sinh(z * m * h / 2)^2 /
+                    (m * h * cosh(big(pi) * m * h / 2) * sinh(2P * m * h))
+                end
+                ComplexF64(factor * exp(-total * h / 2))
+            end
+            @test psi_Phi(w, Phi) ≈ reference rtol=1e-11 atol=0
+        end
     end
 
     @testset "unattainable quadrature tolerance fails closed" begin

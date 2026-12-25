@@ -202,9 +202,13 @@ end
     # Direct integration becomes ill-conditioned when the tail-decay exponent
     # approaches zero at the open strip edge. Enter the exact recurrence early
     # enough that the expected eps/distance amplification stays below rtol.
+    # A complex w also turns the slow tail through many periods, which can
+    # exhaust the adaptive rule. Keep a fixed part of the strip clear of it
+    # unless a narrow wedge needs more than a hundred steps of 4Phi for that.
     strip_margin = min(
         strip_primal / 2,
-        max(32 * sqrt(precision_eps), 8 * precision_eps / rtol_primal),
+        max(32 * sqrt(precision_eps), 8 * precision_eps / rtol_primal,
+            min(strip_primal / 16, 400 * Phi_primal)),
     )
     reduction_boundary = strip_primal - strip_margin
     if _primal_value(real(wc)) >= reduction_boundary
