@@ -132,6 +132,25 @@ const NULL_ALLOC_BASE = ComplexF64[1.0, 0.2, -0.05]
             )
             @test abs(reference) / max(abs(algebraic), 1e-300) > 1e20
         end
+
+        # On the lower diagonals the Stokes term has unit size and turns fast,
+        # so its phase must come from the exact square of the coordinate.
+        for T in (Float32, Float64), radius in T.((1e3, 1e6, 1e8)), side in (-1, 1)
+            z = complex(side * radius, -radius) / 3
+            tolerance = T === Float32 ? 2e-6 : 4e-15
+            values = faddeeva_moments(z, 2)
+            for order in 0:2
+                reference = _null_oracle_asymptotic(z, order)
+                @test _null_relative_error(values[order + 1], reference) < tolerance
+            end
+            slope(part) = ForwardDiff.derivative(
+                t -> part(faddeeva_moments(z + t, 0)[1]), zero(T),
+            )
+            reference = 2im / sqrt(big(pi)) - 2z * _null_oracle_asymptotic(z, 0)
+            @test _null_relative_error(
+                complex(slope(real), slope(imag)), reference,
+            ) < tolerance
+        end
     end
 
     @testset "order-aware cancellation recovery" begin

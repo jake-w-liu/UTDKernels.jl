@@ -188,7 +188,9 @@ function _null_moment_asymptotic_with_error(
 
     continuation = zero(C)
     if include_continuation && _primal_value(imag(work_z)) < 0
-        gaussian = _transition_exp(-work_z * work_z)
+        # Squaring a large z in the working precision discards the phase of
+        # the Stokes term. Its modulus stays ordinary near the diagonals.
+        gaussian = _faddeeva_scaled_gaussian(work_z, 0)
         power = work_z^moment_order
         direct_continuation = 2power * gaussian
         continuation = if _number_isfinite(direct_continuation) &&
