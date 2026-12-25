@@ -34,7 +34,7 @@ const EIP4 = cis(pi / 4)
 const EIM4 = cis(-pi / 4)
 
 function transition_F(x::Real)
-    (x >= 0 && (isfinite(x) || (isinf(x) && x > 0))) ||
+    (UTDKernels._primal_value(x) >= 0 && (isfinite(x) || isinf(x))) ||
         throw(DomainError(x, "transition_F requires x >= 0 and finite or +Inf"))
     return F_utd(x)
 end
@@ -55,9 +55,9 @@ struct BoundaryGeometry{T<:Real}
         e, d, kv, lv = promote(float(eps), float(Delta), float(k), float(L))
         UTDKernels._number_isfinite(e) && UTDKernels._primal_value(e) >= 0 || throw(ArgumentError("eps must be finite and nonnegative"))
         UTDKernels._number_isfinite(d) && 0 <= UTDKernels._primal_value(d) < UTDKernels._typed_pi(d) || throw(ArgumentError("Delta must lie in [0, pi)"))
-        UTDKernels._number_isfinite(kv) && kv > 0 || throw(ArgumentError("k must be finite and positive"))
-        UTDKernels._number_isfinite(lv) && lv > 0 || throw(ArgumentError("L must be finite and positive"))
-        isfinite(kv * lv) && kv * lv > 0 || throw(ArgumentError(
+        UTDKernels._number_isfinite(kv) && UTDKernels._primal_value(kv) > 0 || throw(ArgumentError("k must be finite and positive"))
+        UTDKernels._number_isfinite(lv) && UTDKernels._primal_value(lv) > 0 || throw(ArgumentError("L must be finite and positive"))
+        isfinite(kv * lv) && UTDKernels._primal_value(kv * lv) > 0 || throw(ArgumentError(
             "k*L must be finite and positive in the active numeric type"))
         new{typeof(e)}(e, d, kv, lv)
     end

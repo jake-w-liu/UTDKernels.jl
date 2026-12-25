@@ -36,7 +36,7 @@ end
 function _positive_finite_kL(k::Real, L::Real)
     kf = float(k)
     Lf = float(L)
-    isfinite(kf) && isfinite(Lf) && kf > 0.0 && Lf > 0.0 ||
+    isfinite(kf) && isfinite(Lf) && min(UTDKernels._primal_value(kf), UTDKernels._primal_value(Lf)) > 0 ||
         throw(ArgumentError("k and L must be positive and finite"))
     return kf, Lf
 end
@@ -54,7 +54,7 @@ The formula is continuous at `x = 0`, where `F(0) = 0`.
 """
 function transition_F(x::Real)
     xf = float(x)
-    isfinite(xf) && xf >= 0.0 ||
+    isfinite(xf) && UTDKernels._primal_value(xf) >= 0 ||
         throw(ArgumentError("transition_F requires finite x >= 0"))
     return F_utd(xf)
 end
@@ -71,7 +71,7 @@ Intrinsic PEC wedge coefficient on the equal-azimuth exterior bisector.
 `delta = alpha - pi > 0`, `n = alpha/pi = 1 + delta/pi`.
 """
 function intrinsic_coefficient(delta::Real, k::Real, L::Real)
-    all(isfinite, (delta, k, L)) && delta > 0 && k > 0 && L > 0 ||
+    all(isfinite, (delta, k, L)) && all(x -> UTDKernels._primal_value(x) > 0, (delta, k, L)) ||
         throw(ArgumentError("delta, k, and L must be positive and finite"))
     UTDKernels._primal_value(delta) <= UTDKernels._typed_pi(delta) || throw(ArgumentError("delta must not exceed pi"))
     return intrinsic_seam_coefficient(delta, k, L)
@@ -83,7 +83,7 @@ end
 Coefficient `A` in `D_e(delta; k, L) = A(k, L) delta + O(delta^2)`.
 """
 function linear_prefactor(k::Real, L::Real)
-    isfinite(k) && isfinite(L) && k > 0 && L > 0 ||
+    isfinite(k) && isfinite(L) && min(UTDKernels._primal_value(k), UTDKernels._primal_value(L)) > 0 ||
         throw(ArgumentError("k and L must be positive and finite"))
     return UTDKernels._intrinsic_seam_linear_prefactor(k, L)
 end
@@ -94,7 +94,7 @@ end
 Exact ratio `D_e / (A delta)`, independent of `k` and `L`.
 """
 function local_bias_factor(delta::Real)
-    isfinite(delta) && delta > 0 ||
+    isfinite(delta) && UTDKernels._primal_value(delta) > 0 ||
         throw(ArgumentError("delta must be positive and finite"))
     UTDKernels._primal_value(delta) <= UTDKernels._typed_pi(delta) || throw(ArgumentError("delta must not exceed pi"))
     return UTDKernels._curvature_local_bias(delta)
@@ -402,7 +402,7 @@ end
 Uniform-parameter vertices of a counterclockwise ellipse.
 """
 function ellipse_points(N::Integer, a::Real, b::Real)
-    N >= 4 && isfinite(a) && isfinite(b) && a > 0 && b > 0 ||
+    N >= 4 && isfinite(a) && isfinite(b) && min(UTDKernels._primal_value(a), UTDKernels._primal_value(b)) > 0 ||
         throw(ArgumentError("N >= 4 and positive finite semiaxes are required"))
     t = 2 * pi .* (0:(N - 1)) ./ N
     points = hcat(a .* cos.(t), b .* sin.(t))
@@ -439,7 +439,7 @@ end
 `d theta / d t` = curvature times arclength density for an ellipse.
 """
 function ellipse_curvature_density(t, a::Real, b::Real)
-    isfinite(a) && isfinite(b) && a > 0 && b > 0 ||
+    isfinite(a) && isfinite(b) && min(UTDKernels._primal_value(a), UTDKernels._primal_value(b)) > 0 ||
         throw(ArgumentError("positive finite semiaxes are required"))
     if t isa Real
         isfinite(t) || throw(ArgumentError("ellipse parameters must be finite"))
@@ -474,7 +474,7 @@ end
 Dense Riemann-sum reference matching the source experiment (262144 nodes).
 """
 function ellipse_continuum_reference(a::Real, b::Real, k::Real, phi::Real; n_dense::Integer=262144)
-    isfinite(a) && isfinite(b) && a > 0 && b > 0 ||
+    isfinite(a) && isfinite(b) && min(UTDKernels._primal_value(a), UTDKernels._primal_value(b)) > 0 ||
         throw(ArgumentError("ellipse semiaxes must be positive and finite"))
     isfinite(k) && isfinite(phi) ||
         throw(ArgumentError("k and phi must be finite"))

@@ -88,7 +88,7 @@ tuple contains only the direct ray and the two single reflections.
 """
 function wedge_go_terms(phi::Real, phip::Real, n::Real, k::Real, s::Real,
                         pol::Symbol;detunings=nothing)
-    all(isfinite,(k,s)) && k>0 && s>0 || throw(ArgumentError("k and observation distance must be positive and finite"))
+    all(isfinite,(k,s)) && min(UTDKernels._primal_value(k),UTDKernels._primal_value(s))>0 || throw(ArgumentError("k and observation distance must be positive and finite"))
     R = pol === :soft ? -1 : pol === :hard ? 1 : throw(ArgumentError("pol must be :soft or :hard"))
     phi, phip, n = _field_angles(phi, phip, n, detunings)
     visible=wedge_go_visibility(phi,phip,n;detunings=detunings)
@@ -111,8 +111,8 @@ transition limits share the parent kernel. Optional Cartesian `detunings`
 supply stable local cotangent offsets from the actual edge geometry.
 """
 function wedge_pair_terms(phi::Real, phip::Real, n::Real, k::Real, L::Real; detunings=nothing)
-    all(isfinite,(phi,phip,n,k)) && 0 < UTDKernels._primal_value(n) <= 2 && k > 0 || throw(ArgumentError("angles and n must be finite, 0 < n <= 2, and k positive and finite"))
-    L > 0 && (isfinite(L) || isinf(L)) || throw(ArgumentError("L must be positive and finite or +Inf"))
+    all(isfinite,(phi,phip,n,k)) && 0 < UTDKernels._primal_value(n) <= 2 && UTDKernels._primal_value(k) > 0 || throw(ArgumentError("angles and n must be finite, 0 < n <= 2, and k positive and finite"))
+    UTDKernels._primal_value(L) > 0 && (isfinite(L) || isinf(L)) || throw(ArgumentError("L must be positive and finite or +Inf"))
     phi, phip, n = _field_angles(phi, phip, n, detunings)
     terms = UTDKernels._pec_four_terms(phi, phip, n)
     detunings === nothing || (length(detunings)==4 && all(isfinite,detunings)) || throw(ArgumentError("detunings must contain four finite local offsets"))
@@ -303,12 +303,12 @@ function wedge_total_field(phi::Real, phip::Real, n::Real, k::Real,
 end
 
 function _cylinder_controls(k, a, rho, phi, beta, pol, M)
-    all(isfinite, (k, a, rho, phi, beta)) && k > 0 && a > 0 &&
+    all(isfinite, (k, a, rho, phi, beta)) && min(UTDKernels._primal_value(k), UTDKernels._primal_value(a)) > 0 &&
         UTDKernels._primal_value(rho) >= UTDKernels._primal_value(a) ||
         throw(ArgumentError("require finite k>0, a>0, rho>=a, and finite angles"))
     pol in (:soft, :hard) || throw(ArgumentError("pol must be :soft or :hard"))
     ka, kr = k * a, k * rho
-    isfinite(ka) && isfinite(kr) && ka > 0 && kr > 0 ||
+    isfinite(ka) && isfinite(kr) && min(UTDKernels._primal_value(ka), UTDKernels._primal_value(kr)) > 0 ||
         throw(DomainError((ka, kr), "cylinder electrical distances exceed the active numeric range"))
     if M === nothing
         estimate = ka + 10cbrt(ka) + 20
@@ -419,7 +419,7 @@ end
 
 """Regular N-gon inscribed in a circle of radius R (vertices on the circle)."""
 function regular_polygon(N::Int, R::Real)
-    N >= 3 && isfinite(R) && R > 0 || throw(ArgumentError("require N >= 3 and positive finite R"))
+    N >= 3 && isfinite(R) && UTDKernels._primal_value(R) > 0 || throw(ArgumentError("require N >= 3 and positive finite R"))
     return PolygonScatterer([(R * cos(2pi * j / N), R * sin(2pi * j / N))
                              for j in 0:N-1])
 end
@@ -433,7 +433,7 @@ illuminated. Vertex j (1-based, theta-index m = j-1) has coplanar defect
 m = 0 has `eps = 2*sin^2(pi/(2N))`.
 """
 function warped_polygon(N::Int, R::Real)
-    N >= 3 && isfinite(R) && R > 0 || throw(ArgumentError("require N >= 3 and positive finite R"))
+    N >= 3 && isfinite(R) && UTDKernels._primal_value(R) > 0 || throw(ArgumentError("require N >= 3 and positive finite R"))
     return PolygonScatterer([begin
         t = pi + pi * (1 - cos(pi * j / N))
         (R * cos(t), R * sin(t))
@@ -1164,7 +1164,7 @@ arriving from bearing `beta_src` (d_src points toward the source), for
 """
 function polygon_go(p::PolygonScatterer, point, beta_src::Real, k::Real,
                     pol::Symbol)
-    isfinite(k) && k > 0 || throw(ArgumentError("k must be positive and finite"))
+    isfinite(k) && UTDKernels._primal_value(k) > 0 || throw(ArgumentError("k must be positive and finite"))
     R = pol === :soft ? -1 : pol === :hard ? 1 : throw(ArgumentError("pol must be :soft or :hard"))
     d_src = _dir(beta_src)
     rays = polygon_go_rays(p, point, beta_src)

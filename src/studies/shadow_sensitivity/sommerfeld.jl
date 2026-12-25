@@ -175,7 +175,7 @@ including ForwardDiff tangents. Panels are fixed while differentiating.
 function receiver_quadrature(integrand, lo::Real, hi::Real;
                               npanels::Integer, order::Integer=12,
                               max_panels::Integer=DEFAULT_MAX_PANELS)
-    isfinite(lo) && isfinite(hi) && lo < hi || throw(ArgumentError("receiver interval requires finite lo < hi"))
+    isfinite(lo) && isfinite(hi) && UTDKernels._primal_value(lo) < UTDKernels._primal_value(hi) || throw(ArgumentError("receiver interval requires finite lo < hi"))
     1 <= npanels <= max_panels || throw(ArgumentError("receiver panel count must lie in 1:max_panels"))
     nodes,weights=UTDKernels._cached_gauss_legendre_rule(order)
     center=lo/2+hi/2
@@ -409,7 +409,7 @@ sommerfeld_boundary(p::Real) = float(p) + π
 # phi(x) = -(1-x^2)^(-1); its exact rational Taylor recurrence is
 # evaluated below. Window derivatives follow from Faa di Bruno.
 function _bump_exponent_jets(x::Real, rmax::Integer)
-    abs(x) < 1 || return nothing
+    abs(UTDKernels._primal_value(x)) < 1 || return nothing
     # Taylor coefficients of 1/(1-(x+h)^2) follow an exact three-term
     # recurrence. Unlike a truncated geometric series this remains accurate
     # close to the compact window boundary.
@@ -433,7 +433,7 @@ function bump_jets(s_eval::Real, center::Real, radius::Real, rmax::Integer)
     rmax >= 0 || throw(ArgumentError("rmax must be nonnegative"))
     all(isfinite, (s_eval, center)) || throw(ArgumentError("window coordinates must be finite"))
     x = (float(s_eval) - float(center)) / R
-    abs(x) >= 1 && return zeros(typeof(x), rmax + 1)
+    abs(UTDKernels._primal_value(x)) >= 1 && return zeros(typeof(x), rmax + 1)
     phid = _bump_exponent_jets(x, rmax)
     w0 = exp(1 + phid[1])
     out = [w0]

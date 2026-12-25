@@ -430,6 +430,22 @@ end
         end
         @test_throws ArgumentError F.wedge_coefficients(2.,.7,ForwardDiff.Dual(nextfloat(2.),s),30.,2.)
         @test_throws ArgumentError C.local_bias_factor(ForwardDiff.Dual(nextfloat(Float64(pi)),s))
+        M=C.MonostaticAssembly
+        for f in (M.cylindrical_spreading,x->M.monostatic_visibility_half_angle(x,2.),x->M.regular_polygon_points(4,x),
+                  x->M.linear_prefactor_local(x,1.),x->F.BoundaryGeometry(.1,0.,x,1.),x->F.BoundaryGeometry(.1,0.,1.,x),
+                  x->F.wedge_go_terms(1.,.5,1.5,x,1.,:soft),x->F.wedge_go_terms(1.,.5,1.5,1.,x,:soft),
+                  x->F.polygon_total(F.regular_polygon(4,1.),(2.,.3),.4,x,:soft),
+                  x->F.wedge_coefficients(1.,.5,1.5,x,1.),x->F.wedge_coefficients(1.,.5,1.5,1.,x),
+                  x->C.intrinsic_coefficient(x,1.,1.),x->C.normalized_seam_sum(8,1,1.,0.,x,1.),x->C.ellipse_points(8,x,1.),
+                  x->S.receiver_quadrature(identity,0.,x;npanels=2),N.wedge_kernel_zeros)
+            @test_throws ArgumentError f(zero_live)
+        end
+        @test_throws ArgumentError M.monostatic_visibility_half_angle(1.,ForwardDiff.Dual(1.,s))
+        # The receiver window is flat at its edge, from either side.
+        for x in (-1.,1.)
+            jets=S.bump_jets(ForwardDiff.Dual(x,s),0.,1.,4)
+            @test all(v->ForwardDiff.value(v)==0 && ForwardDiff.partials(v,1)==0,jets)
+        end
     end
 end
 end

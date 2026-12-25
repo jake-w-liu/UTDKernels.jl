@@ -58,7 +58,7 @@ function wedge_kernel(alpha::Number, phi_i::Real, N::Real,
                       polarization::Symbol)
     polarization in (:soft, :hard) ||
         throw(ArgumentError("polarization must be :soft or :hard"))
-    isfinite(N) && N > 0 || throw(ArgumentError("wedge index N must be positive and finite"))
+    isfinite(N) && UTDKernels._primal_value(N) > 0 || throw(ArgumentError("wedge index N must be positive and finite"))
     _as_complex(alpha, "spectral angle")
     isfinite(phi_i) || throw(ArgumentError("source angle must be finite"))
     A = (alpha + pi - phi_i) / (2N)
@@ -74,7 +74,7 @@ Zeros of the Neumann kernel numerator sin((α+π)/N): α = -π + m Nπ.  The
 soft kernel has no corresponding moving zero.
 """
 function wedge_kernel_zeros(N::Real)
-    isfinite(N) && N > 0 || throw(ArgumentError("wedge index N must be positive and finite"))
+    isfinite(N) && UTDKernels._primal_value(N) > 0 || throw(ArgumentError("wedge index N must be positive and finite"))
     t = UTDKernels._typed_pi(N)
     zeros = [(m * float(N) - 1) * t for m in 0:4]
     all(UTDKernels._number_isfinite, zeros) || throw(DomainError(
@@ -86,7 +86,7 @@ end
     wedge_kernel_poles(φ_i, N) -> kernel poles in the alpha-plane
 """
 function wedge_kernel_poles(phi_i::Real, N::Real)
-    isfinite(N) && N > 0 && isfinite(phi_i) || throw(ArgumentError(
+    isfinite(N) && UTDKernels._primal_value(N) > 0 && isfinite(phi_i) || throw(ArgumentError(
         "source angle must be finite and wedge index positive and finite"))
     i, n = promote(float(phi_i), N)
     t = UTDKernels._typed_pi(i)
