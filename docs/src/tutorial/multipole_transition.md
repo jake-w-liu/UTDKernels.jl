@@ -80,7 +80,12 @@ transition is not certified by an unrelated unit-scale absolute tolerance.
 
 Float32 inputs remain ComplexF32. ForwardDiff values propagate through a
 fixed selected representation; method selection itself is discrete at its
-documented boundaries. Complex BigFloat evaluation is rejected because the
+documented boundaries. A derivative of the direct sum divides by the distance
+of two nodes once more than its value. For derivatives of order ``d`` and a
+smallest distance ``\delta`` the default cancellation limit therefore applies to
+the estimate times ``(\max(1,|m|)/\delta)^d``. If the set is then too wide for the
+centered series, the divided difference of the two sets without one node of the
+most distant pair replaces the direct sum. Complex BigFloat evaluation is rejected because the
 production SpecialFunctions backend does not supply complex-BigFloat `erfcx`;
 callers needing a high-precision oracle should use an independent entire
 series or contour calculation.

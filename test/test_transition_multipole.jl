@@ -475,6 +475,45 @@ end
         @test _multipole_relative_error(value, contour) < 2e-12
     end
 
+    @testset "derivatives of approaching nodes" begin
+        # A derivative divides by the node separation once more than the value,
+        # so it must leave the direct sum earlier.
+        first_node = 0.7 + 0.4im
+        for T in (Float32, Float64), separation in (1e-1, 1e-2, 1e-3, 1e-4)
+            fixed = Complex{T}(first_node)
+            moving = fixed + T(separation)
+            f(t) = multipole_transition([fixed + zero(t), moving + t])
+            derivative(g, x) = complex(
+                ForwardDiff.derivative(t -> real(g(t)), x),
+                ForwardDiff.derivative(t -> imag(g(t)), x),
+            )
+            slope, curvature = setprecision(BigFloat, 768) do
+                # Repeated nodes give the derivatives of a divided difference.
+                a, b, h = big(fixed), big(moving), big(1e-60)
+                _multipole_oracle_divided_difference([a, b, b + h]),
+                2_multipole_oracle_divided_difference([a, b, b + h, b - h])
+            end
+            tolerance = T === Float32 ? 4e-5 : 1e-12
+            @test _multipole_relative_error(
+                derivative(f, zero(T)), slope,
+            ) < tolerance
+            @test _multipole_relative_error(
+                derivative(t -> derivative(f, t), zero(T)), curvature,
+            ) < 100tolerance
+        end
+        # Two close nodes in a set too wide for the centered expansion.
+        nodes = [first_node, first_node + 2e-4, -2.1 + 1.3im, 2.6 + 0.8im]
+        slope = setprecision(BigFloat, 768) do
+            wide = Complex{BigFloat}.(nodes)
+            _multipole_oracle_divided_difference([wide; wide[1] + big(1e-60)])
+        end
+        g(t) = multipole_transition([nodes[1] + t; nodes[2:4]])
+        @test _multipole_relative_error(
+            complex(ForwardDiff.derivative(t -> real(g(t)), 0.0),
+                    ForwardDiff.derivative(t -> imag(g(t)), 0.0)), slope,
+        ) < 1e-11
+    end
+
     @testset "types, AD, domains, and nonconvergence" begin
         nodes32 = ComplexF32[-0.3f0 + 0.8f0im, 0.4f0 + 0.9f0im]
         @test (@inferred faddeeva_divided_difference(nodes32)) isa ComplexF32

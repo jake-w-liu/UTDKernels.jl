@@ -48,11 +48,44 @@ end
 @inline _multipole_cluster_widens(::Type{Float32}) = true
 @inline _multipole_cluster_widens(::Type{<:Real}) = false
 
+# Each derivative of the direct sum divides by the distance of two nodes once
+# more, while the transition varies over a distance of order max(1, abs(z)).
+# Their ratio is the further loss of digits for each order.
+function _multipole_derivative_loss(
+    nodes::AbstractVector,
+    center::C,
+    ::Type{R},
+) where {C<:Number,R<:Real}
+    depth = _shadow_ad_depth(center)
+    depth == 0 && return one(R)
+    separation = R(Inf)
+    @inbounds for index in eachindex(nodes), other in firstindex(nodes):(index - 1)
+        difference = convert(C, nodes[index]) - convert(C, nodes[other])
+        separation = min(separation, convert(R, float(_primal_value(abs(difference)))))
+    end
+    scale = max(one(R), convert(R, float(_primal_value(abs(center)))))
+    return max(one(R), scale / separation)^depth
+end
+
+# With z_i and z_j left out in turn, w[z] = (w[z without z_j] - w[z without z_i])
+# / (z_i - z_j). At the most distant pair this difference keeps its digits, and
+# the smaller sets are narrow enough for the expansion.
+function _multipole_split(nodes::AbstractVector, ::Type{C})::C where {C<:Number}
+    values = [_faddeeva_widen_float64(convert(C, node)) for node in nodes]
+    distance(i, j) = _primal_value(abs(values[i] - values[j]))
+    i, j = argmax(pair -> distance(pair...), [(i, j) for j in eachindex(values) for i in 1:(j - 1)])
+    return convert(C, (
+        multipole_transition(deleteat!(copy(values), j)) -
+        multipole_transition(deleteat!(copy(values), i))
+    ) / (values[i] - values[j]))
+end
+
 @inline function _multipole_widened_direct_evaluate(
     nodes::AbstractVector,
     ::Type{C},
     ::Type{R},
     order::Int,
+    loss::Real,
 )::Tuple{C,Bool} where {C<:Number,R<:Real}
     return zero(C), false
 end
@@ -62,6 +95,7 @@ function _multipole_widened_direct_evaluate(
     ::Type{C},
     ::Type{T},
     order::Int,
+    loss::Real,
 )::Tuple{C,Bool} where {C<:Number,T<:Union{Float16,Float32}}
     work_center = _faddeeva_widen_float64(zero(C))
     work_type = typeof(work_center)
@@ -72,7 +106,7 @@ function _multipole_widened_direct_evaluate(
         work_nodes, work_type, Float64,
     )
     converted = convert(C, value)
-    rounding_bound = 128 * order * condition * eps(Float64)
+    rounding_bound = 128 * order * condition * loss * eps(Float64)
     reliable = succeeded && isfinite(condition) &&
                rounding_bound <= eps(T) && _number_isfinite(converted)
     return converted, reliable
@@ -426,8 +460,11 @@ cluster uses the direct representation whenever its measured cancellation is
 below the configured limit, even if its centered radius is small. A binary16
 or binary32 input may also use a binary64 direct evaluation when a conservative
 cancellation bound keeps its rounding error below one output ulp. Otherwise it
-uses the centered confluent expansion. Repeated nodes always use the confluent
-expansion. Set `cluster_radius_threshold` to a positive value to explicitly
+uses the centered confluent expansion. The derivatives of the direct sum lose
+more digits than its value when nodes approach each other, so the default limits
+include this loss for differentiated nodes. If such a set is too wide for the
+expansion, a divided difference of smaller sets replaces it. Repeated nodes always
+use the confluent expansion. Set `cluster_radius_threshold` to a positive value to explicitly
 prefer the cluster expansion inside that center-scaled radius; the default
 `nothing` leaves selection to numerical conditioning.
 
@@ -504,21 +541,35 @@ function multipole_transition_with_info(
         direct_value, direct_condition, direct_succeeded =
             _multipole_direct_evaluate(nodes, C, R)
     end
-    direct_safe = distinct && direct_succeeded &&
-                  direct_condition < condition_limit
+    loss = distinct ? _multipole_derivative_loss(nodes, center, R) : one(R)
+    value_safe = distinct && direct_succeeded && direct_condition < condition_limit
+    # A threshold of the caller applies to the measured cancellation as it is.
+    direct_safe = value_safe && (cancellation_threshold !== nothing ||
+                                 direct_condition * loss < condition_limit)
     if distinct && !direct_safe
         widened_direct_value, widened_direct_safe =
-            _multipole_widened_direct_evaluate(nodes, C, R, order)
+            _multipole_widened_direct_evaluate(nodes, C, R, order, loss)
     end
     radius_prefers_cluster = scaled_radius_boundary !== nothing &&
                              radius <= scaled_radius_boundary
     use_cluster = (!direct_safe && !widened_direct_safe) ||
                   radius_prefers_cluster
     if use_cluster
-        value, terms_used = _multipole_cluster_expansion(
-            nodes, center, order, tolerance, Int(max_terms),
-        )
         method = :cluster
+        value, terms_used = try
+            _multipole_cluster_expansion(
+                nodes, center, order, tolerance, Int(max_terms),
+            )
+        catch error
+            # Derivatives ask for the expansion before the value needs it, so
+            # the set can be too wide for the series.
+            error isa ArgumentError && loss > 1 && !radius_prefers_cluster &&
+                (value_safe || last(_multipole_widened_direct_evaluate(
+                    nodes, C, R, order, one(R),
+                ))) || rethrow()
+            method = :direct
+            _multipole_split(nodes, C), 1
+        end
     else
         value = direct_safe ? direct_value : widened_direct_value
         terms_used = 1
