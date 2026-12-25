@@ -351,6 +351,16 @@ bivariate_relerr(got, reference; floor=1e-2) =
         @test bivariate_fresnel_transition(
             0.3f0, -0.7f0, 0.4f0; order=64,
         ) isa ComplexF32
+        # The default tolerances must be attainable in the input precision.
+        for (x, y, rho) in ((0.3f0, -0.7f0, 0.4f0), (-3f0, 2f0, -0.9f0), (9f0, 1f0, 0.6f0))
+            value = bivariate_fresnel_transition(x, y, rho)
+            @test value isa ComplexF32
+            @test value ≈ bivariate_fresnel_transition(
+                Float64(x), Float64(y), Float64(rho),
+            ) atol=4e-6
+            @test sum(bivariate_mechanism_weights(x, y, rho)) ≈ 1
+            @test bivariate_fresnel_transition([x], [y], rho) == [value]
+        end
 
         for function_ in (
             xi_value -> real(bivariate_fresnel_transition(

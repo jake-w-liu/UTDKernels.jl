@@ -9,8 +9,7 @@ QuadGK. A caller may request the shared fixed Gauss--Legendre rule explicitly.
 
 using SpecialFunctions: erfc
 
-const BIVARIATE_DEFAULT_RTOL = 2e-13
-const BIVARIATE_DEFAULT_ATOL = 2e-13
+const BIVARIATE_DEFAULT_TOL = 2e-13
 const BIVARIATE_MAX_FIXED_ORDER = 2048
 
 @inline function _bivariate_values(xi::Number, eta::Number, rho::Real)
@@ -47,8 +46,18 @@ end
     return rho
 end
 
-function _bivariate_tolerances(rtol::Real, atol::Real)
-    relative, absolute = promote(float(rtol), float(atol))
+# An error estimate cannot fall below the rounding of its own precision.
+@inline function _bivariate_default_tolerance(::Type{R}) where {R<:AbstractFloat}
+    return max(R(BIVARIATE_DEFAULT_TOL), 32eps(R))
+end
+
+function _bivariate_tolerances(
+    rtol::Union{Nothing,Real}, atol::Union{Nothing,Real}, ::Type{R},
+) where {R<:AbstractFloat}
+    relative, absolute = promote(
+        float(rtol === nothing ? _bivariate_default_tolerance(R) : rtol),
+        float(atol === nothing ? _bivariate_default_tolerance(R) : atol),
+    )
     relative_primal = _primal_value(relative)
     absolute_primal = _primal_value(absolute)
     (isfinite(relative_primal) && relative_primal >= zero(relative_primal)) ||
@@ -215,13 +224,14 @@ end
 
 """
     bivariate_fresnel_transition(xi, eta, rho;
-                                 order=nothing, rtol=2e-13, atol=2e-13)
+                                 order=nothing, rtol=nothing, atol=nothing)
 
 Evaluate the correlation-aware bivariate Fresnel transition. The default
 `order=nothing` uses adaptive QuadGK and accepts its value only when the
-reported error meets `max(atol, rtol*abs(integral))`. A positive integer
-`order` explicitly selects a fixed shared Gauss--Legendre rule, bounded to
-`1:2048`; tolerance keywords do not control that rule.
+reported error meets `max(atol, rtol*abs(integral))`. Both tolerances default
+to `2e-13` for binary64 and to 32 machine epsilons for lower precision. A
+positive integer `order` explicitly selects a fixed shared Gauss--Legendre
+rule, bounded to `1:2048`; tolerance keywords do not control that rule.
 
 `xi` and `eta` must be finite and `rho` must be finite and real with
 `abs(rho)<1`. At `rho==0`, the result is exactly the product of the two
@@ -232,15 +242,16 @@ function bivariate_fresnel_transition(
     eta::Number,
     rho::Real;
     order::Union{Nothing,Integer}=nothing,
-    rtol::Real=BIVARIATE_DEFAULT_RTOL,
-    atol::Real=BIVARIATE_DEFAULT_ATOL,
+    rtol::Union{Nothing,Real}=nothing,
+    atol::Union{Nothing,Real}=nothing,
 )
     x, y, correlation = _bivariate_values(xi, eta, rho)
     _validate_bivariate_coordinate(x, "xi")
     _validate_bivariate_coordinate(y, "eta")
     _validate_bivariate_correlation(correlation)
     if order === nothing
-        relative, absolute = _bivariate_tolerances(rtol, atol)
+        relative, absolute =
+            _bivariate_tolerances(rtol, atol, typeof(_primal_value(correlation)))
         return _bivariate_adaptive(x, y, correlation, relative, absolute)
     end
     fixed_order = _validate_shared_gauss_legendre_order(
@@ -263,19 +274,17 @@ function bivariate_fresnel_transition(
     eta::AbstractArray,
     rho::Real;
     order::Union{Nothing,Integer}=nothing,
-    rtol::Real=BIVARIATE_DEFAULT_RTOL,
-    atol::Real=BIVARIATE_DEFAULT_ATOL,
+    rtol::Union{Nothing,Real}=nothing,
+    atol::Union{Nothing,Real}=nothing,
 )
     size(xi) == size(eta) || throw(DimensionMismatch(
         "xi and eta arrays must have the same shape",
     ))
     _validate_bivariate_correlation(rho)
     if order === nothing
-        relative, absolute = _bivariate_tolerances(rtol, atol)
+        _bivariate_tolerances(rtol, atol, Float64)
         return map(xi, eta) do x, y
-            bivariate_fresnel_transition(
-                x, y, rho; rtol=relative, atol=absolute,
-            )
+            bivariate_fresnel_transition(x, y, rho; rtol, atol)
         end
     end
     fixed_order = _validate_shared_gauss_legendre_order(
@@ -313,8 +322,8 @@ function bivariate_mechanism_weights(
     eta::Number,
     rho::Real;
     order::Union{Nothing,Integer}=nothing,
-    rtol::Real=BIVARIATE_DEFAULT_RTOL,
-    atol::Real=BIVARIATE_DEFAULT_ATOL,
+    rtol::Union{Nothing,Real}=nothing,
+    atol::Union{Nothing,Real}=nothing,
 )
     first = _bivariate_fresnel_switch(xi)
     second = _bivariate_fresnel_switch(eta)
