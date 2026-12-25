@@ -462,17 +462,18 @@ _wrap2pi(t) = mod(t, UTDKernels._typed_two_pi(t))
 
 """
 Vertex j is illuminated when the bearing to the source lies inside its
-exterior wedge (convex polygon). Observation is symmetric.
+exterior wedge or along one of its facets (convex polygon). Observation is
+symmetric.
 """
 function vertex_lit(p::PolygonScatterer, j::Int, beta_src::Real)
     UTDKernels._number_isfinite(beta_src) || throw(ArgumentError("source bearing must be finite"))
-    return _local_angle(beta_src, vertex_wedge(p,j).a0) < vertex_wedge(p,j).n*pi
+    return _polygon_ray_parts(_polygon_facet_sides(p,p.verts[j],_dir(beta_src)),j,:lit) > 0
 end
 
 function vertex_visible(p::PolygonScatterer, j::Int, point)
     w = vertex_wedge(p, j)
     bearing = UTDKernels._study_angle2(_polygon_receiver(w.r,point)...)
-    return _local_angle(bearing, w.a0) < w.n * pi
+    return _polygon_ray_parts(_polygon_facet_sides(p,point,_dir(bearing)),j,:front) > 0
 end
 
 """Facet between vertices f and f+1: midpoint, unit outward normal."""
@@ -617,7 +618,11 @@ end
 """True if the source ray intersects the open interior of the convex polygon.
 A tangent ray touching only a vertex or facet does not block the incident GO.
 """
-function incident_blocked(p::PolygonScatterer, point, d_src)
+incident_blocked(p::PolygonScatterer, point, d_src) = _polygon_exit_facet(p,point,d_src) != 0
+
+# Facet through which the source ray leaves the open interior, zero if it
+# does not enter.
+function _polygon_exit_facet(p::PolygonScatterer, point, d_src)
     length(point)==2 && length(d_src)==2 && all(isfinite,point) && all(isfinite,d_src) ||
         throw(ArgumentError("point and source direction need two finite components"))
     x=_polygon_component.(UTDKernels._primal_value.((point[1],point[2])))
@@ -632,20 +637,66 @@ function incident_blocked(p::PolygonScatterer, point, d_src)
     a=UTDKernels._primal_value.(last(p.verts))
     side=_polygon_cross_sign(d,origin,a,x)
     positive=side>0
-    exited=false
-    for vertex in p.verts
+    facet=0
+    for (j,vertex) in pairs(p.verts)
         b=UTDKernels._primal_value.(vertex)
         next_side=_polygon_cross_sign(d,origin,b,x)
         positive |= next_side>0
         if side<0 && next_side>=0
-            _polygon_cross_sign(b,a,x,a)>0 || return false
-            exited=true
+            _polygon_cross_sign(b,a,x,a)>0 || return 0
+            facet=mod1(j-1,length(p.verts))
         end
-        exited && positive && return true
+        facet!=0 && positive && return facet
         a,side=b,next_side
     end
-    return false
+    return 0
 end
+
+# Sides of the source and of the receiver against every facet: positive on its
+# illuminated or visible side, zero along it. Vertices, receiver and bearing
+# are rounded. Within this rounding the wave runs along the facet and the
+# receiver lies in line with it. Integers and rationals keep their exact side.
+function _polygon_facet_sides(p,point,d_src)
+    exact=all(v->UTDKernels._primal_value(v) isa Union{Integer,Rational},(point[1],point[2]))
+    x=_polygon_component.(UTDKernels._primal_value.((point[1],point[2])))
+    y,s=map(v->float.(UTDKernels._primal_value.((v[1],v[2]))),(point,d_src))
+    extent(v)=max(abs(v[1]),abs(v[2]))
+    rounding(u,v)=8max(UTDKernels._kp_angular_eps(u[1]),UTDKernels._kp_angular_eps(v[1]))
+    return map(eachindex(p.verts)) do f
+        a=UTDKernels._primal_value.(p.verts[f])
+        b=UTDKernels._primal_value.(p.verts[mod1(f+1,length(p.verts))])
+        t=UTDKernels._study_unit_direction2(a,b)
+        chord=UTDKernels._study_distance2(a,b)
+        sine=s[1]*t[2]-s[2]*t[1]
+        lit=abs(sine)<=rounding(a,s)*(1+max(extent(a),extent(b))/chord) ? 0 : Int(sign(sine))
+        # Each vertex moves the line at the receiver in proportion to the
+        # other part of the chord. Measure from the nearer vertex.
+        along=((y[1]-a[1])*t[1]+(y[2]-a[2])*t[2])/chord
+        base=along>1/2 ? b : a
+        distance=(y[1]-base[1])*t[2]-(y[2]-base[2])*t[1]
+        reach=extent(y)+abs(1-along)*extent(a)+abs(along)*extent(b)
+        contact=!exact && abs(distance)<=rounding(a,y)*reach
+        (;lit,front=contact ? 0 : -_polygon_cross_sign(b,a,x,a))
+    end
+end
+
+# Number of equal parts into which the ray between vertex j and the source
+# (leg=:lit) or the receiver (leg=:front) divides, zero if the conductor hides
+# it. A wave along a facet carries the incident and the reflected ray as one,
+# each with half of its amplitude. The coefficient takes them for two full
+# rays, so the vertex at the end of the facet scatters half of it. By
+# reciprocity a ray that leaves along a facet past its other end also counts
+# half.
+function _polygon_ray_parts(sides,j,leg)
+    side(i)=getproperty(sides[mod1(i,length(sides))],leg)
+    previous,next=side(j-1),side(j)
+    max(previous,next)<0 && return 0
+    return (next==0 && previous<0 && side(j+1)>0) ||
+           (previous==0 && next<0 && side(j-2)>0) ? 2 : 1
+end
+
+# Facet along which the wave runs and with which the receiver lies in line.
+_polygon_plane(sides)=findfirst(side->side.lit==0 && side.front==0,sides)
 
 """
     polygon_go_rays(p, point, beta_src)
@@ -653,7 +704,8 @@ end
 Visible direct and single-reflection rays of a convex polygon. Each reflected
 ray records its facet, outward normal, anchor and bearing toward the image
 source. Field assemblers share this visibility decision and match phase at the
-recorded facet anchor.
+recorded facet anchor. A receiver on a facet, within the rounding of its
+coordinates, sees both rays. A wave along a facet is one direct ray there.
 """
 function polygon_go_rays(p::PolygonScatterer, point, beta_src::Real)
     length(point)==2 && all(UTDKernels._number_isfinite, (point[1], point[2], beta_src)) ||
@@ -666,15 +718,22 @@ function polygon_go_rays(p::PolygonScatterer, point, beta_src::Real)
     r0 = (d_src[1]-2nd0*fd0.n[1], d_src[2]-2nd0*fd0.n[2])
     template = (; facet=firstindex(p.verts), normal=fd0.n, anchor=fd0.a, source_bearing=r0)
     reflections = typeof(template)[]
+    sides = _polygon_facet_sides(p, point, d_src)
+    plane = _polygon_plane(sides)
     for f in eachindex(p.verts)
+        f == plane && continue
         fd = facet_data(p, f)
         _polygon_reflection_visible(x,s,UTDKernels._primal_value.(fd.a),
-                                    UTDKernels._primal_value.(fd.b)) || continue
+                                    UTDKernels._primal_value.(fd.b),sides[f].front==0) || continue
         ndot = fd.n[1] * d_src[1] + fd.n[2] * d_src[2]
         r_src = (d_src[1] - 2ndot * fd.n[1], d_src[2] - 2ndot * fd.n[2])
         push!(reflections, (; facet=f, normal=fd.n, anchor=fd.a, source_bearing=r_src))
     end
-    return (; direct=!incident_blocked(p, point, d_src), reflections)
+    # The conductor blocks a ray that enters it. A receiver on the facet
+    # through which this ray leaves is outside.
+    out = _polygon_exit_facet(p, point, d_src)
+    direct = plane !== nothing || out == 0 || sides[out].front == 0
+    return (; direct, reflections)
 end
 
 """
@@ -684,16 +743,44 @@ Four signed local cotangent-pole offsets at vertex j. Near a GO switch they
 are formed from Cartesian ray determinants, sharing the sidedness used by
 `polygon_go_rays`, rather than subtracting rounded azimuths near pi.
 """
-function polygon_transition_detunings(p::PolygonScatterer,j::Int,point,beta_src::Real)
+polygon_transition_detunings(p::PolygonScatterer,j::Int,point,beta_src::Real)=
+    _polygon_transition_detunings(p,j,point,beta_src,_polygon_facet_sides(p,point,_dir(beta_src)))
+
+function _polygon_transition_detunings(p,j,point,beta_src,sides)
     w=vertex_wedge(p,j)
     origin,receiver=_polygon_receiver(w.r,point)
-    phi=_local_angle(UTDKernels._study_angle2(origin,receiver),w.a0)
-    phip=_local_angle(beta_src,w.a0)
+    phi=_face_angle(_local_angle(UTDKernels._study_angle2(origin,receiver),w.a0),w.n)
+    phip=_face_angle(_local_angle(beta_src,w.a0),w.n)
     face0=(w.rp[1]-w.r[1],w.rp[2]-w.r[2])
     facen=(w.rn[1]-w.r[1],w.rn[2]-w.r[2])
     observer=(float(receiver[1])-origin[1],float(receiver[2])-origin[2])
     points=(w.r,w.rp,w.rn,(point[1],point[2]))
-    return _wedge_cartesian_detunings(phi,phip,w.n,face0,facen,observer,_dir(beta_src),points)
+    offsets=_wedge_cartesian_detunings(phi,phip,w.n,face0,facen,observer,_dir(beta_src),points)
+    # A wave along a facet and a receiver in line with it meet the shadow
+    # boundary and the reflection boundary of this facet at once. Rounding
+    # must not separate them. The direct ray arrives there. It is the only ray
+    # if the wave leaves the vertex along the facet. Terms 3 and 4 belong to
+    # the reflections from the facets j and j-1.
+    plane,previous=_polygon_plane(sides),mod1(j-1,length(sides))
+    plane==j || plane==previous || return offsets
+    leaves=sides[plane==j ? previous : j].lit>0
+    Nj=UTDKernels.kp_four_terms(phi,phip,w.n).Nj
+    threshold=UTDKernels._kp_transition_threshold(phi,phip,w.n)
+    return ntuple(4) do i
+        u=offsets[i]
+        i<=2 || plane==(i==3 ? j : previous) || return u
+        _primary_image(i,Nj) && abs(UTDKernels._primal_value(u))<=threshold || return u
+        contact=u-UTDKernels._primal_value(u)
+        return i>2 && leaves ? -(-contact+zero(contact)) : contact+zero(contact)
+    end
+end
+
+# Local angle of a ray on a face of the wedge. It can round into the conductor.
+# Its value then moves to the nearer face and keeps its derivative.
+@inline function _face_angle(t, n)
+    value,last=UTDKernels._primal_value(t),UTDKernels._primal_value(n)*pi
+    value<last && return t
+    return t-value+(value-last<oftype(value,2pi)-value ? last : zero(value))
 end
 
 # TwoDiff residual of the represented subtraction d = a - b.
@@ -848,11 +935,12 @@ function _wedge_reflected_side(e,s,o)
 end
 
 # With an illuminated CCW edge e and outgoing reflection r, cross(r,e)>0.
-# For x-a = t*r + u*e, the receiver is exterior iff t>0. The two endpoint
-# tests enforce u>=0 and u<=1, with the same closed poles as terms 3 and 4.
-function _polygon_reflection_visible(x,s,a,b)
+# For x-a = t*r + u*e, the receiver is exterior iff t>0. On the facet (touch)
+# it sees the ray at t=0. The two endpoint tests enforce u>=0 and u<=1, with
+# the same closed poles as terms 3 and 4.
+function _polygon_reflection_visible(x,s,a,b,touch)
     _polygon_exact_query(x) &&
-        return _polygon_reflection_products(Rational{BigInt}.((_polygon_component.(x)...,s...,a...,b...)))
+        return _polygon_reflection_products(Rational{BigInt}.((_polygon_component.(x)...,s...,a...,b...)),touch)
     values=promote(float.((x...,s...,a...,b...))...)
     px,py,sx,sy,ax,ay,bx,by=values
     x,s,a,b=(px,py),(sx,sy),(ax,ay),(bx,by)
@@ -860,7 +948,7 @@ function _polygon_reflection_visible(x,s,a,b)
     if all(isfinite,(e...,oa...,ob...))
         if _polygon_exact_difference(b,a,e) && _polygon_exact_difference(x,a,oa) &&
            _polygon_exact_difference(x,b,ob)
-            return orientation2(s,e)>0 && orientation2(oa,e)>0 &&
+            return orientation2(s,e)>0 && (touch || orientation2(oa,e)>0) &&
                 _wedge_reflected_side(e,s,oa)>=0 && _wedge_reflected_side(e,s,ob)<=0
         end
         # Each rounded subtraction perturbs its vector by at most one
@@ -871,7 +959,7 @@ function _polygon_reflection_visible(x,s,a,b)
         front,fc=_cartesian_cross_native(oa,e)
         T=typeof(px)
         if lc && fc && min(abs(lit),abs(front))>=floatmin(T)
-            lit>0 && front>0 || return false
+            lit>0 && (touch || front>0) || return false
             u=_wedge_reflected_fast((e...,s...,oa...))
             v=_wedge_reflected_fast((e...,s...,ob...))
             if u!==nothing && v!==nothing && abs(u[1])>64eps(T)*abs(u[2]) &&
@@ -880,20 +968,20 @@ function _polygon_reflection_visible(x,s,a,b)
             end
         end
     end
-    return _polygon_reflection_wide(values)
+    return _polygon_reflection_wide(values,touch)
 end
 
 # Re-form all differences from the original points on the same chart.
-@noinline function _polygon_reflection_wide(values)
+@noinline function _polygon_reflection_wide(values,touch)
     _,bits=_cartesian_controls(values)
     return setprecision(BigFloat,bits) do
-        _polygon_reflection_products(BigFloat.(values))
+        _polygon_reflection_products(BigFloat.(values),touch)
     end
 end
-function _polygon_reflection_products(values)
+function _polygon_reflection_products(values,touch)
     x,y,sx,sy,ax,ay,bx,by=values
     ex,ey=bx-ax,by-ay
-    sx*ey>sy*ex && (x-ax)*ey>(y-ay)*ex &&
+    sx*ey>sy*ex && (touch || (x-ax)*ey>(y-ay)*ex) &&
         first(_wedge_reflected_products((ex,ey,sx,sy,x-ax,y-ay)))>=0 &&
         first(_wedge_reflected_products((ex,ey,sx,sy,x-bx,y-by)))<=0
 end
@@ -1100,7 +1188,10 @@ or a single symbol applied to every vertex. `:preserve` retains the
 reflection pair and, through `incident_shadow_active`, the incident pair
 wherever that transition is active at the actual vertex geometry;
 `:preserve_reflection` retains the reflection pair only. A vertex that is
-unlit or cannot see the observation point contributes nothing.
+unlit or cannot see the observation point contributes nothing. A vertex that
+the wave reaches along a facet contributes half of its coefficient, because
+the incident and the reflected wave are one on that facet. The same holds for
+a ray that leaves the vertex along a facet and passes its other end.
 """
 function polygon_total(p::PolygonScatterer, point, beta_src::Real,
                        k::Real, pol::Symbol;
@@ -1110,18 +1201,24 @@ function polygon_total(p::PolygonScatterer, point, beta_src::Real,
     all(m -> m in (:full, :preserve, :preserve_reflection, :delete), modes isa Symbol ? (modes,) : modes) || throw(ArgumentError("unknown edge treatment mode"))
     u = polygon_go(p, point, beta_src, k, pol)
     d_src = _dir(beta_src)
+    sides = _polygon_facet_sides(p, point, d_src)
+    plane = _polygon_plane(sides)
     for j in 1:nv
         mode = modes isa Symbol ? modes : modes[j]
         mode === :delete && continue
+        lit = _polygon_ray_parts(sides, j, :lit)
+        front = _polygon_ray_parts(sides, j, :front)
+        (lit == 0 || front == 0) && continue        # unlit, or it cannot see the point
+        # The direct ray along a facet is counted from its lit side. The ray
+        # from the first vertex of this facet joins it there undivided.
+        parts = plane == j || plane == mod1(j-1,nv) ? lit : lit*front
         w = vertex_wedge(p, j)
-        phip = _local_angle(beta_src, w.a0)
-        phip >= w.n * pi && continue                # unlit vertex
+        phip = _face_angle(_local_angle(beta_src, w.a0), w.n)
         origin,receiver = _polygon_receiver(w.r,point)
         bearing = UTDKernels._study_angle2(origin,receiver)
-        phi = _local_angle(bearing, w.a0)
-        phi >= w.n * pi && continue                 # vertex cannot see point
+        phi = _face_angle(_local_angle(bearing, w.a0), w.n)
         s = UTDKernels._study_distance2(origin, receiver)
-        c = wedge_coefficients(phi, phip, w.n, k, s; detunings=polygon_transition_detunings(p,j,point,beta_src))
+        c = wedge_coefficients(phi, phip, w.n, k, s; detunings=_polygon_transition_detunings(p,j,point,beta_src,sides))
         ud = if mode === :full
             pol === :soft ? c.Ds : c.Dh
         elseif mode === :preserve_reflection
@@ -1137,7 +1234,7 @@ function polygon_total(p::PolygonScatterer, point, beta_src::Real,
                 "mode must be :full, :preserve, :preserve_reflection, or :delete"))
         end
         amp = UTDKernels._cis_product(k,d_src[1]*w.r[1]+d_src[2]*w.r[2])
-        u += ud * amp * UTDKernels._cis_product(-k,s) / sqrt(s)
+        u += ud * amp * UTDKernels._cis_product(-k,s) / (parts*sqrt(s))
     end
     return u
 end

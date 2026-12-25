@@ -255,7 +255,8 @@ end
         for x in (prevfloat(z),z,nextfloat(z),prevfloat(a),a,nextfloat(a))
             @test reflected(x,-a)==(z<=x<=a)
         end
-        @test !reflected(a/2,a/2)
+        # A receiver on the facet sees the direct and the reflected ray.
+        @test reflected(a/2,a/2)
         @test !reflected(a/2,a)
     end
     # Keep nested source derivatives on a fixed visibility branch.
@@ -263,6 +264,54 @@ end
     bearing(t)=only(F.polygon_go_rays(p,(.5,-1.),t).reflections).source_bearing
     @test ForwardDiff.derivative(t->bearing(t)[1],0.)≈1. rtol=4eps()
     @test ForwardDiff.derivative(t->ForwardDiff.derivative(u->bearing(u)[2],t),0.)≈-1. rtol=4eps()
+end
+
+@testset "Polygon field on and along its facets" begin
+    corners=[(0.,0.),(1.,0.),(1.,1.),(0.,1.)]
+    square=F.PolygonScatterer(corners)
+    total(x,y,beta,pol;modes=:full)=F.polygon_total(square,(x,y),beta,40.,pol;modes)
+    # The soft field vanishes on the conductor.
+    for x in (.25,.5,.75)
+        @test abs(total(x,1.,1.2,:soft))<1e-12
+        @test total(x,1.,1.2,:hard)≈total(x,1+1e-9,1.2,:hard) atol=1e-6
+    end
+    # The wave runs along two facets. The field is symmetric about the center
+    # line. Where the shadow of a lower corner begins, the jumps of the direct
+    # ray and of the ray from this corner cancel.
+    for (x,y) in ((.8,-1.),(1.3,-.5),(1.6,.4),(1.,.4),(1.,-1.)), pol in (:soft,:hard)
+        @test total(x,y,pi/2,pol)≈total(1-x,y,pi/2,pol) atol=1e-10
+    end
+    # Both lower corners are reached along a facet, and a point on a facet sees
+    # both of its ends.
+    @test all(j->F.vertex_lit(square,j,pi/2),1:4)
+    @test [F.vertex_visible(square,j,(0.,.4)) for j in 1:4]==[true,false,false,true]
+    @test [F.vertex_visible(square,j,(1.,.4)) for j in 1:4]==[false,true,true,false]
+    lower=[:full,:full,:delete,:delete]
+    for y in (-1.,-4.), x in (0.,1.)
+        @test total(x+1e-10,y,pi/2,:hard;modes=lower)≈total(x-1e-10,y,pi/2,:hard;modes=lower) atol=1e-7
+        # In line with a side, the ray from the upper corner cancels the soft
+        # direct ray. The hard field has the limit from the lit side.
+        @test abs(total(x,y,pi/2,:soft))<1e-12
+        @test total(x,y,pi/2,:hard)≈total(x+(2x-1)*1e-10,y,pi/2,:hard) atol=1e-7
+    end
+    # A ray that passes the other end of a facet has the mean of both sides.
+    for x in (0.,1.), pol in (:soft,:hard)
+        sides=[total(x+h,2.5,-1.4,pol) for h in (-1e-10,1e-10)]
+        @test total(x,2.5,-1.4,pol)≈sum(sides)/2 atol=1e-7
+    end
+    # Turning and moving the square rounds the coordinates and the bearing.
+    # No ray may appear or vanish.
+    for (x,source) in (((.5,1.),(3.,7.)),((.5,0.),(0.,1.)),((1.,.25),(0.,1.)),((0.,.25),(0.,1.)),
+                       ((1.3,-.5),(0.,1.)),((1.,-1.),(0.,1.)),((0.,-1.),(0.,1.)),((1.,2.5),(1.,-9.)))
+        beta=atan(source[2],source[1])
+        for (angle,shift) in ((.3,(0.,0.)),(2.1,(0.,0.)),(4.4,(3.,-7.)),(5.6,(90.,-40.)),(1.1,(-25.,60.))), pol in (:soft,:hard)
+            c,s=cos(angle),sin(angle)
+            move(v)=(c*v[1]-s*v[2]+shift[1],s*v[1]+c*v[2]+shift[2])
+            phase=cis(40*(cos(beta+angle)*shift[1]+sin(beta+angle)*shift[2]))
+            moved=F.polygon_total(F.PolygonScatterer(move.(corners)),move(x),beta+angle,40.,pol)
+            @test moved≈phase*total(x...,beta,pol) atol=1e-8
+        end
+    end
 end
 
 @testset "Reflected endpoints retain the original point differences" begin
@@ -274,7 +323,8 @@ end
     @test firstfacet(p,(0.,-1.))
     @test !firstfacet(p,(0.,1.))
     for pol in (:soft,:hard)
-        total(r)=F.polygon_total(p,(0.,-r),0.,30.,pol)
+        # One ulp of the range to a distant vertex turns its ray by 120 rad.
+        total(r)=F.polygon_total(p,(0.,-r),0.,30.,pol;modes=[:delete,:full,:delete])
         @test abs(total(nextfloat(1.))-total(1.))<64eps()
     end
 
