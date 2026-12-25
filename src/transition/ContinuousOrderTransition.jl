@@ -780,7 +780,7 @@ function _continuous_integral_wide_ad(
             converted,
             "continuous-order AD recovery exceeds the active range",
         ))
-        previous !== nothing && isequal(converted, previous) &&
+        previous !== nothing && _number_isequal_all(converted, previous) &&
             return converted
         previous = converted
     end
@@ -825,7 +825,7 @@ function _continuous_exact_unit_real_wide(
         converted::T = convert(T, wide_result)
         last_result = converted
         if _number_isfinite(converted)
-            previous !== nothing && isequal(converted, previous) &&
+            previous !== nothing && _number_isequal_all(converted, previous) &&
                 return converted
             previous = converted
         end
@@ -876,7 +876,7 @@ function _continuous_exact_order_two_scaled_real_wide(
         converted::T = convert(T, wide_result)
         last_result = converted
         if _number_isfinite(converted)
-            previous !== nothing && isequal(converted, previous) &&
+            previous !== nothing && _number_isequal_all(converted, previous) &&
                 return converted
             previous = converted
         end
@@ -1379,6 +1379,7 @@ function _continuous_order_hierarchy_wide(
 ) where {C<:Number,R<:AbstractFloat}
     first_coefficient = firstindex(coefficients)
     previous = nothing
+    previous_precision = 0
     @inbounds for work_precision in
         (256, 512, _CONTINUOUS_MAX_HIERARCHY_RECOVERY_BITS)
         wide_result = setprecision(BigFloat, work_precision) do
@@ -1419,8 +1420,12 @@ function _continuous_order_hierarchy_wide(
             converted,
             "continuous-order moment hierarchy exceeds the active range",
         ))
-        previous !== nothing && isequal(converted, previous) && return converted
+        previous !== nothing && (_number_isequal_all(converted, previous) ||
+            work_precision == _CONTINUOUS_MAX_HIERARCHY_RECOVERY_BITS &&
+            _number_settled(converted, previous, previous_precision)) &&
+            return converted
         previous = converted
+        previous_precision = work_precision
     end
     throw(ArgumentError(
         "continuous-order moment hierarchy did not stabilize within the " *

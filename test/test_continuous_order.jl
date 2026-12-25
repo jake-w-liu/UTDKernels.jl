@@ -498,6 +498,17 @@ const CONTINUOUS_ALLOC_COEFFICIENTS =
         @test corrected_errors[end] < 0.01
         @test _continuous_log_slope(wavenumbers, leading_errors) ≈ -0.5 atol=0.08
         @test _continuous_log_slope(wavenumbers, corrected_errors) ≈ -1.0 atol=0.08
+
+        # At tau=0 and k*h=2 the terms are exp(-i*pi*m/4)*Gamma(m/2)/2 with
+        # m=nu+index. Orders m and m+8 have the same phase.
+        for R in (Float32, Float64), (nu, ratio) in ((1, 105//16), (2, 24), (4, 120))
+            coefficients = R[ratio, 0, 0, 0, 0, 0, 0, 0, -1]
+            @test continuous_order_moment(R(nu), coefficients, R(2), one(R), zero(R)) == 0
+        end
+        slope = ForwardDiff.derivative(24.0) do c
+            real(im * continuous_order_moment(2.0, [c, 0, 0, 0, 0, 0, 0, 0, -1], 2.0, 1.0, 0.0))
+        end
+        @test slope ≈ 1/2 rtol=4eps()
     end
 
     @testset "Float32, coordinate AD, and allocations" begin
