@@ -69,6 +69,14 @@ end
     @test F_utd_minus_one(60.0; threshold=60.0) == F_utd_minus_one(60.0)
     @test F_utd_prime(35.0; asymptotic_threshold=35.0) == F_utd_prime(35.0)
 
+    # An exact rational must not keep its integers through the inverse powers.
+    for x in (200//3, 1234567//10007)
+        @test F_utd_minus_one(x) ≈ F_utd_minus_one(float(x)) rtol=4eps()
+    end
+    x = 1234567//4000037
+    @test all(UTDKernels.FaceEdge.transition_derivatives(x) .≈
+              UTDKernels.FaceEdge.transition_derivatives(float(x)))
+
     xlarge = 1.0e16
     @test F_utd_minus_one(xlarge) != 0
     @test F_utd_prime(xlarge) != 0

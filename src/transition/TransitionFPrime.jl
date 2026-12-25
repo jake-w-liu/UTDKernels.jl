@@ -59,8 +59,8 @@ function F_utd_minus_one(x::Real; threshold::Real=60.0)
             )
         end
     end
-    # `one(x) / x` promotes integer inputs while preserving AD number types.
-    invx = one(x) / x
+    # Powers of an exact rational would overflow its integers.
+    invx = one(x) / float(x)
     power = one(invx)
     series = zero(Complex{typeof(invx)})
     for c in ASYM_F_COEFFS
@@ -133,7 +133,7 @@ function _F_utd_derivatives3(x::Real)
         first, second, third = _real_transition_derivatives(x)
         return value, first, second, third
     end
-    inverse_x = inv(x)
+    inverse_x = inv(float(x))
     recurrence = im + inverse_x / 2
     first = recurrence * value - im
     second = recurrence * first - value * inverse_x^2 / 2
