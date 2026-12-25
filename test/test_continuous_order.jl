@@ -534,6 +534,15 @@ const CONTINUOUS_ALLOC_COEFFICIENTS =
             real(im * continuous_order_moment(2.0, [c, 0, 0, 0, 0, 0, 0, 0, -1], 2.0, 1.0, 0.0))
         end
         @test slope ≈ 1/2 rtol=4eps()
+        # The derivative of s^nu exp(-im*k*(h*s^2/2 - tau*s)) integrates to zero.
+        # The quadratures of the three orders leave only their tolerance, and
+        # repeating them with 4096 bits would take 35 GB.
+        cancelled() = continuous_order_moment(
+            1.5, [1.5, 1.0im, -2.0im], 2.0, 1.0, 0.5,
+        )
+        bytes = @allocated residue = cancelled()
+        @test abs(residue) < 1e-60
+        @test bytes < 12e9
     end
 
     @testset "Float32, coordinate AD, and allocations" begin

@@ -233,16 +233,17 @@ _number_isequal_all(a::NamedTuple,b::NamedTuple)=
 # zero, because its rounding residue shrinks with the working precision. In
 # the widest workspace accept such a coefficient if it vanishes in the output
 # type, or if both residues are negligible against the largest coefficient of
-# the same number. `bits` is the precision of the narrower workspace.
+# the same number, or against `scale`, the largest term of a sum. `bits` is the
+# precision of the narrower workspace.
 function _scalar_wide_leaves(x::Real)
     hasproperty(x,:partials) || return (x,)
     return (_scalar_wide_leaves(getproperty(x,:value))...,
             Iterators.flatten(_scalar_wide_leaves.(Tuple(getproperty(x,:partials))))...)
 end
-function _number_settled(value::Number,previous::Number,bits::Int)
+function _number_settled(value::Number,previous::Number,bits::Int;scale=nothing)
     a=(_scalar_wide_leaves(real(value))...,_scalar_wide_leaves(imag(value))...)
     b=(_scalar_wide_leaves(real(previous))...,_scalar_wide_leaves(imag(previous))...)
-    bound=ldexp(BigFloat(maximum(abs,a)),-(bits÷2))
+    bound=ldexp(BigFloat(scale===nothing ? maximum(abs,a) : scale),-(bits÷2))
     return all(((x,y),)->x==y || iszero(x) || max(abs(x),abs(y))<=bound,zip(a,b))
 end
 

@@ -145,7 +145,9 @@ creates no coefficient or term array. Range loss or a cancellation-prone sum
 triggers complete recomputation from the stored physical inputs in bounded
 256-, 512-, and at most 4096-bit workspaces; recovery is accepted only when two
 workspaces round to the same requested result, or when it vanishes in the last
-one, as a sum does that cancels exactly at ``\tau=0``. `order` may truncate the
+one, as a sum does that cancels exactly at ``\tau=0``. At ``\tau\ne0`` two
+residues below ``2^{-64}`` of the largest term settle the sum, because the
+quadratures leave no more digits. `order` may truncate the
 available coefficients; moment indices are bounded to 0 through 64. Empty
 coefficient arrays return zero only after the shared scalar, control, and
 explicit order checks have run.

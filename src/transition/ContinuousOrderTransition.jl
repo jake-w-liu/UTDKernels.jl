@@ -1482,7 +1482,7 @@ function _continuous_order_hierarchy_wide(
     previous_precision = 0
     @inbounds for work_precision in
         (256, 512, _CONTINUOUS_MAX_HIERARCHY_RECOVERY_BITS)
-        wide_result = setprecision(BigFloat, work_precision) do
+        wide_result, scale = setprecision(BigFloat, work_precision) do
             wide_base_order = BigFloat(base_order)
             wide_wavenumber = BigFloat(wavenumber)
             wide_curvature = BigFloat(curvature)
@@ -1493,6 +1493,7 @@ function _continuous_order_hierarchy_wide(
                 sqrt(wide_wavenumber / (2wide_curvature))
             quadrature_rtol = BigFloat(2)^(-min(work_precision ÷ 2, 256))
             total = zero(Complex{BigFloat})
+            largest = zero(BigFloat)
             for index in 0:maximum_order
                 order = wide_base_order + index
                 canonical = iszero(coordinate) ? one(coordinate) :
@@ -1510,17 +1511,24 @@ function _continuous_order_hierarchy_wide(
                 coefficient = convert(
                     C, complex(float(coefficients[first_coefficient + index])),
                 )
-                total += _faddeeva_widen_bigfloat(coefficient) * phase *
-                         canonical * exp(log_prefactor)
+                term = _faddeeva_widen_bigfloat(coefficient) * phase *
+                       canonical * exp(log_prefactor)
+                total += term
+                largest = max(largest, _primal_value(abs(term)))
             end
-            total
+            total, largest
         end
         converted = convert(C, wide_result)
         _continuous_allfinite(converted) || throw(DomainError(
             converted,
             "continuous-order moment hierarchy exceeds the active range",
         ))
+        # The quadratures leave a sum that cancels at their tolerance. No wider
+        # workspace settles its digits, and the last one takes minutes.
         previous !== nothing && (_number_isequal_all(converted, previous) ||
+            !iszero(displacement) && _number_settled(
+                converted, previous, previous_precision ÷ 2; scale,
+            ) ||
             work_precision == _CONTINUOUS_MAX_HIERARCHY_RECOVERY_BITS &&
             _number_settled(converted, previous, previous_precision)) &&
             return converted
