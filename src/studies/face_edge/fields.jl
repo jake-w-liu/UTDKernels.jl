@@ -655,7 +655,8 @@ end
 # Sides of the source and of the receiver against every facet: positive on its
 # illuminated or visible side, zero along it. Vertices, receiver and bearing
 # are rounded. Within this rounding the wave runs along the facet and the
-# receiver lies in line with it. Integers and rationals keep their exact side.
+# receiver lies in line with it. An integer or rational receiver keeps its exact
+# side of a facet with integer endpoints. Other endpoints can be rounded.
 function _polygon_facet_sides(p,point,d_src)
     exact=all(v->UTDKernels._primal_value(v) isa Union{Integer,Rational},(point[1],point[2]))
     x=_polygon_component.(UTDKernels._primal_value.((point[1],point[2])))
@@ -675,7 +676,7 @@ function _polygon_facet_sides(p,point,d_src)
         base=along>1/2 ? b : a
         distance=(y[1]-base[1])*t[2]-(y[2]-base[2])*t[1]
         reach=extent(y)+abs(1-along)*extent(a)+abs(along)*extent(b)
-        contact=!exact && abs(distance)<=rounding(a,y)*reach
+        contact=!(exact && all(isinteger,(a...,b...))) && abs(distance)<=rounding(a,y)*reach
         (;lit,front=contact ? 0 : -_polygon_cross_sign(b,a,x,a))
     end
 end

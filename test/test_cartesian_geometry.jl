@@ -312,6 +312,15 @@ end
             @test moved≈phase*total(x...,beta,pol) atol=1e-8
         end
     end
+    # An integer receiver is the same point as its float. The vertices of a
+    # turned square are rounded, so no exact side of a facet exists.
+    for angle in .05:.6:6.2, m in ((.5,1.),(1.,.3),(.2,0.),(0.,.7)), pol in (:soft,:hard)
+        c,s=cos(angle),sin(angle)
+        turned=F.PolygonScatterer([(c*(v[1]-m[1])-s*(v[2]-m[2]),s*(v[1]-m[1])+c*(v[2]-m[2])) for v in corners])
+        beta=atan(m[2]-.5,m[1]-.5)+angle+.4
+        @test F.polygon_total(turned,(0,0),beta,40.,pol)==F.polygon_total(turned,(0.,0.),beta,40.,pol)
+        @test abs(F.polygon_total(turned,(0,0),beta,40.,:soft))<1e-12
+    end
 end
 
 @testset "Reflected endpoints retain the original point differences" begin
