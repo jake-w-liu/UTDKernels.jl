@@ -200,13 +200,15 @@ end
 @inline _order_shift(mu::Dual{T,V}) where {T,V} = Dual{T}(zero(V), partials(mu))
 
 function UTDKernels.continuous_order_transition(mu::Dual{T,V}, zeta::Number; kw...) where {T,V<:AbstractFloat}
-    slope = UTDKernels._continuous_order_parameter_derivative(value(mu), zeta; kw...)
-    return UTDKernels.continuous_order_transition(value(mu), zeta; kw...) + slope * _order_shift(mu)
+    transition = UTDKernels.continuous_order_transition(value(mu), zeta; kw...)
+    slope = UTDKernels._continuous_order_parameter_derivative(value(mu), zeta; transition, kw...)
+    return transition + slope * _order_shift(mu)
 end
 
 function UTDKernels.scaled_continuous_order_transition(mu::Dual{T,V}, zeta::Real; kw...) where {T,V<:AbstractFloat}
-    slope = real(UTDKernels._continuous_order_parameter_derivative(value(mu), zeta; scaled=true, kw...))
-    return UTDKernels.scaled_continuous_order_transition(value(mu), zeta; kw...) + slope * _order_shift(mu)
+    transition = UTDKernels.scaled_continuous_order_transition(value(mu), zeta; kw...)
+    slope = real(UTDKernels._continuous_order_parameter_derivative(value(mu), zeta; scaled=true, transition, kw...))
+    return transition + slope * _order_shift(mu)
 end
 
 # Differentiate F itself with the shared real derivative owner; its ordinary

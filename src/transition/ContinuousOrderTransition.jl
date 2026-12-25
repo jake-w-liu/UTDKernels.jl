@@ -443,6 +443,7 @@ function _continuous_integral(
     real_shift::T=zero(T),
     logarithmic_weight::Val{L}=Val(false),
     centered_real::Val{C}=Val(false),
+    reference::Union{Nothing,R}=nothing,
 )::Complex{T} where {R<:AbstractFloat,T<:Real,L,C}
     log_normalizer = _continuous_log_normalizer(order, "continuous order mu")
     real_coordinate = convert(R, _primal_value(real(coordinate)))
@@ -583,13 +584,27 @@ function _continuous_integral(
         end
     end
 
-    expected_magnitude = _continuous_expected_magnitude(
+    integrand_magnitude = _continuous_expected_magnitude(
         order, real_coordinate, centered_real,
     )
+    expected_magnitude = reference === nothing ? integrand_magnitude : reference
     # The logarithmic weight changes sign, so its integral is certified
     # against the transition itself.
     L && (atol = max(atol, rtol * expected_magnitude))
-    local_rtol = max(rtol / (L ? R(32) : R(16)), 8eps(R))
+    context = L ?
+              "continuous-order parameter derivative" :
+              "continuous-order transition"
+    reference === nothing ||
+        eps(R) * integrand_magnitude <= max(atol, rtol * reference) ||
+        throw(DomainError(
+            coordinate,
+            "$context integrand cancels below the requested tolerance",
+        ))
+    # Where the pieces cancel, their relative errors have to be smaller by the
+    # ratio of the result to the integrand.
+    cancellation = reference === nothing ? one(R) :
+                   min(one(R), reference / integrand_magnitude)
+    local_rtol = max(rtol * cancellation / (L ? R(32) : R(16)), 8eps(R))
     final_piece_atol = max(
         atol / R(4),
         rtol * expected_magnitude / (L ? R(64) : R(32)),
@@ -721,9 +736,6 @@ function _continuous_integral(
     combined_value = near_result + tail_result
     estimated_error = _continuous_rescale_error(near_error, near_shift) +
                       _continuous_rescale_error(tail_error, tail_shift)
-    context = L ?
-              "continuous-order parameter derivative" :
-              "continuous-order transition"
     return _continuous_certify(
         combined_value, estimated_error, rtol, atol, context,
     )
@@ -735,6 +747,7 @@ function _continuous_integral_wide_ad(
     maxevals::Int;
     scaled::Bool=false,
     logarithmic_weight::Bool=false,
+    reference::Union{Nothing,R}=nothing,
 ) where {R<:AbstractFloat,C<:Number}
     real_primal = _primal_value(real(coordinate))
     imag_primal = _primal_value(imag(coordinate))
@@ -773,6 +786,7 @@ function _continuous_integral_wide_ad(
                            zero(real(wide_coordinate)),
                 logarithmic_weight=Val(logarithmic_weight),
                 centered_real=Val(scaled),
+                reference=reference === nothing ? nothing : BigFloat(reference),
             )
         end
         converted::C = convert(C, wide_result)
@@ -1149,6 +1163,7 @@ end
 
 # Derivative of the transition with respect to its order. With `scaled` the
 # result carries exp(-zeta^2) for a real coordinate, inside the integral.
+# `transition` is the value at the same point if the caller has it.
 function _continuous_order_parameter_derivative(
     mu::Real,
     zeta::Number;
@@ -1156,6 +1171,7 @@ function _continuous_order_parameter_derivative(
     atol::Union{Nothing,Real}=nothing,
     maxevals::Integer=_CONTINUOUS_DEFAULT_MAXEVALS,
     scaled::Bool=false,
+    transition::Union{Nothing,Number}=nothing,
 )
     order, coordinate, R = _continuous_transition_values(mu, zeta)
     _continuous_log_normalizer(order, "continuous order mu")
@@ -1195,11 +1211,25 @@ function _continuous_order_parameter_derivative(
         "nested coordinate differentiation of order sensitivity is supported " *
         "only at exact coalescence",
     ))
+    # The error is certified against the size of the transition. The peak of
+    # the integrand estimates it on the real axis, where nothing cancels, but
+    # it exceeds the transition by any factor at complex coordinates.
+    reference = nothing
+    point = complex(
+        _primal_value(real(coordinate)), _primal_value(imag(coordinate)),
+    )
+    if !iszero(imag(point))
+        transition === nothing && (transition = scaled ?
+            scaled_continuous_order_transition(order, real(point); rtol, atol, maxevals) :
+            continuous_order_transition(order, point; rtol, atol, maxevals))
+        magnitude = convert(R, float(_primal_value(abs(transition))))
+        iszero(magnitude) || (reference = magnitude)
+    end
     if _number_contains_ad(coordinate) &&
        _continuous_quad_norm(coordinate) > sqrt(floatmax(R))
         return _continuous_integral_wide_ad(
             order, coordinate, evaluation_limit;
-            scaled, logarithmic_weight=true,
+            scaled, logarithmic_weight=true, reference,
         )
     end
     scaled && return _continuous_integral(
@@ -1210,6 +1240,7 @@ function _continuous_order_parameter_derivative(
         real_shift=-(real(coordinate) * real(coordinate)),
         logarithmic_weight=Val(true),
         centered_real=Val(true),
+        reference,
     )
     return _continuous_integral(
         order, coordinate;
@@ -1217,6 +1248,7 @@ function _continuous_order_parameter_derivative(
         atol=absolute_tolerance,
         maxevals=evaluation_limit,
         logarithmic_weight=Val(true),
+        reference,
     )
 end
 

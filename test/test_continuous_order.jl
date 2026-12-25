@@ -346,6 +346,28 @@ const CONTINUOUS_ALLOC_COEFFICIENTS =
         @test orders == [ForwardDiff.derivative(order -> real(continuous_order_transition(order, z)), 1.3) for z in (0.2, 0.9)]
     end
 
+    @testset "cancellation on the physical ray" begin
+        # At zeta = r exp(i pi/4) the integrand exceeds the transition by
+        # exp(r^2/2), so only the transition itself can certify an error.
+        transition(order, zeta; keywords...) = continuous_order_transition(
+            order, zeta; keywords...,
+        )
+        slope_of(order, zeta; keywords...) = complex(
+            ForwardDiff.derivative(m -> real(transition(m, zeta; keywords...)), order),
+            ForwardDiff.derivative(m -> imag(transition(m, zeta; keywords...)), order),
+        )
+        for mu in (1.0, 2.0), radius in (3.0, 4.5, 5.5)
+            zeta = radius * cis(pi / 4)
+            value, slope =
+                exp(big(zeta)^2) .* scaled_continuous_order_series(mu, zeta)
+            @test abs(slope_of(mu, zeta; rtol=1e-6) - slope) <=
+                  1e-6max(abs(value), abs(slope))
+        end
+        for mu in (1.0, 2.0), radius in (8.0, 12.0)
+            @test_throws DomainError slope_of(mu, radius * cis(pi / 4))
+        end
+    end
+
     @testset "scaled saddle branch" begin
         for mu in (0.5, 1.0, 2.0), zeta in (-3.0, 0.0, 3.0)
             expected = exp(-zeta^2) * real(

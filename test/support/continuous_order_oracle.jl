@@ -225,12 +225,12 @@ end
 # The transition is entire, sum((2z)^n / n! * gamma((m+n)/2) / gamma(m/2)). Its
 # derivative in m weights each term by half a digamma difference.
 function scaled_continuous_order_series(mu, zeta)
-    return setprecision(BigFloat, 320 + ceil(Int, 4zeta^2)) do
+    return setprecision(BigFloat, 320 + ceil(Int, 4abs2(zeta))) do
         m, z = big(mu), big(zeta)
         term = [one(m), 2z * gamma((m + 1) / 2) / gamma(m / 2)]
         weight = [zero(m), digamma((m + 1) / 2) - digamma(m / 2)]
         value, slope = sum(term), term[2] * weight[2]
-        for n in 0:ceil(Int, 8zeta^2 + 400)
+        for n in 0:ceil(Int, 8abs2(zeta) + 400)
             j = mod1(n + 1, 2)
             term[j] *= 2z^2 * (m + n) / ((n + 1) * (n + 2))
             weight[j] += 2 / (m + n)
