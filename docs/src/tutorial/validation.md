@@ -4,7 +4,7 @@ This chapter compares UTDKernels.jl with the exact Sommerfeld half-plane solutio
 
 ## The exact Sommerfeld half-plane solution
 
-The PEC half-plane (``\alpha = 2\pi``, ``n = 2``) is the only wedge geometry that admits a closed-form exact solution. This makes it the ideal validation target.
+Among the exterior wedges (``\alpha > \pi``), the PEC half-plane (``\alpha = 2\pi``, ``n = 2``) is the only one whose exact solution consists of Fresnel integrals. This makes it the ideal validation target.
 
 ### Pauli--Clemmow representation
 

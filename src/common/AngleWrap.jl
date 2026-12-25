@@ -5,7 +5,8 @@ Angle normalization utilities.
 """
     wrap_angle(phi, alpha)
 
-Wrap angle `phi` into [0, alpha).
+Wrap angle `phi` into [0, alpha). As with `mod`, a result that rounds up to
+`alpha` is returned as `alpha`, for example for a tiny negative angle.
 
 Ordinary real inputs use Julia's robust `mod`, including when `abs(phi/alpha)`
 is too large for the algebraic expression `phi - fld(phi, alpha)*alpha` to be
