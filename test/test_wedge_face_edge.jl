@@ -634,6 +634,17 @@ end
             @test isfinite(ad)
             @test ad ≈ finite_difference rtol=2e-7 atol=2e-10
         end
+        # At delta=0 the edge part is even. Its two cotangents have the sum
+        # sin(pi/n)/(sin(pi/2n)^2-sin(delta/2n)^2) and share a=1+cos(delta).
+        for n in (1.1, 1.5, 2.0), k in (3.0, 20.0), L in (0.4, 2.0)
+            edge(delta) = pec_wedge_face_edge(Wedge(n * pi), delta, k, L).edge
+            slope(delta) = ForwardDiff.derivative(edge, delta)
+            transition = k * L * F_utd_prime(2k * L) / F_utd(2k * L)
+            @test iszero(slope(0.0))
+            @test ForwardDiff.derivative(slope, 0.0) ≈
+                  edge(0.0) * (inv(2n^2 * sin(pi / (2n))^2) - transition) rtol=1e-12
+            @test ForwardDiff.derivative(delta -> imag(edge(delta)), 0.0) == 0
+        end
 
         @test_throws ArgumentError pec_wedge_face_edge(
             Wedge(BigFloat(pi) * big"1.01"),

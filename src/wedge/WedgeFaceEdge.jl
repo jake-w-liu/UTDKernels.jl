@@ -456,7 +456,11 @@ function _face_edge_incident(
         # cot(pi/(2n)) = tan(pi*(n-1)/(2n)). Use the separately retained
         # defect `eta` so near-coplanar seams do not subtract angles near pi/2.
         cotangent = tan(eta / (2n))
-        incident = 2cotangent * _face_edge_B(2one(n), k, L, pi_hi)
+        # cot(psi1)+cot(psi2) = 2cot(pi/(2n)) / (1-(sin(delta/(2n))/sin(pi/(2n)))^2).
+        # A live zero difference keeps its even derivatives through this factor
+        # and the transition argument. The factor is exactly one in value.
+        opening = one(n) - (sin(delta / (2n)) / cos(eta / (2n)))^2
+        incident = 2cotangent * _face_edge_B(2cos(delta / 2)^2, k, L, pi_hi) / opening
         # The transition backend may use a wider workspace. Round only the
         # completed coefficient, preserving the promoted value and AD type.
         edge = convert(typeof(phase), scale * incident)

@@ -82,6 +82,8 @@ regularized products as one quantity. Ordinary floating-point evaluations use
 the native formulas; AD germs with unsafe intermediate products are evaluated
 from their original factors in a bounded wide workspace, then rounded at each
 completed physical component. At ``\Delta=0``, it uses the symmetric closed form.
+The edge part is even in ``\Delta``. Its derivatives in ``\Delta`` at zero
+follow the same two images, so the first is zero and the second is not.
 The face term uses its cancellation-free sinc ratio and satisfies
 
 ```math
