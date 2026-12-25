@@ -1316,8 +1316,8 @@ the reflection pair and applies the incident-shadow safeguard when the
 field is assembled.
 """
 function select_modes(scores, tau::Real; preserve::Bool=true)
-    isfinite(tau) && tau >= 0 || throw(ArgumentError("selection cutoff must be finite and nonnegative"))
-    all(s -> s isa Real && isfinite(s) && s >= 0, scores) ||
+    isfinite(tau) && UTDKernels._primal_value(tau) >= 0 || throw(ArgumentError("selection cutoff must be finite and nonnegative"))
+    all(s -> s isa Real && isfinite(s) && UTDKernels._primal_value(s) >= 0, scores) ||
         throw(ArgumentError("selection scores must be finite and nonnegative"))
     fallback = preserve ? :preserve : :delete
     return [UTDKernels._primal_value(s) > UTDKernels._primal_value(tau) ? :full : fallback for s in scores]

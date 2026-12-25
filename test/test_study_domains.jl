@@ -441,6 +441,9 @@ end
             @test_throws ArgumentError f(zero_live)
         end
         @test_throws ArgumentError M.monostatic_visibility_half_angle(1.,ForwardDiff.Dual(1.,s))
+        # A sample at zero is left out of a slope. A cutoff or a score of zero is valid.
+        @test C.fit_log_slope([zero_live,1.,2.,4.],[3.,1.,2.,4.])≈1
+        @test F.select_modes([zero_live,.5],zero_live)==[:preserve,:full]
         # The receiver window is flat at its edge, from either side.
         for x in (-1.,1.)
             jets=S.bump_jets(ForwardDiff.Dual(x,s),0.,1.,4)

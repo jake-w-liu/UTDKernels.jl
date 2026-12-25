@@ -179,7 +179,7 @@ function visible_arc(
 )
     all(UTDKernels._number_isfinite,observer) || throw(ArgumentError("observer position must be finite"))
     all(s->UTDKernels._number_isfinite(s.theta) && UTDKernels._number_isfinite(s.delta) &&
-        0<s.delta<UTDKernels._typed_pi(s.delta),seams) ||
+        0<UTDKernels._primal_value(s.delta)<UTDKernels._typed_pi(s.delta),seams) ||
         throw(ArgumentError("seams require finite polar angles and turning angles in (0,pi)"))
     count_visible=count(s->s.visible,seams)
     iszero(count_visible) &&

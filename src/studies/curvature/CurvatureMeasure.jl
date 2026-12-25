@@ -274,14 +274,15 @@ function fit_log_slope(x, y)
     ys = collect(float(y))
     length(xs) == length(ys) ||
         throw(ArgumentError("x and y must have the same number of samples"))
-    mask = (xs .> 0) .& (ys .> 0) .& isfinite.(xs) .& isfinite.(ys)
+    usable(value) = isfinite(value) && UTDKernels._primal_value(value) > 0
+    mask = usable.(xs) .& usable.(ys)
     count(mask) < 2 && throw(ArgumentError("at least two positive finite samples are required"))
     lx = log.(xs[mask])
     ly = log.(ys[mask])
     mx = sum(lx) / length(lx)
     my = sum(ly) / length(ly)
     denominator = sum((lx .- mx) .^ 2)
-    denominator > 0.0 ||
+    UTDKernels._primal_value(denominator) > 0 ||
         throw(ArgumentError("positive finite x samples must contain at least two distinct values"))
     return sum((lx .- mx) .* (ly .- my)) / denominator
 end
@@ -333,7 +334,8 @@ function nonuniform_turning_partition(N::Integer; modulation::Real=0.35)
             1 + modulation_f * cos(2 * pi * (j + 0.5) / N) +
             0.12 * sin(6 * pi * (j + 0.5) / N)
     end
-    any(<=(0), raw) && throw(ArgumentError("partition modulation produced nonpositive weights"))
+    any(weight -> UTDKernels._primal_value(weight) <= 0, raw) &&
+        throw(ArgumentError("partition modulation produced nonpositive weights"))
     delta = 2 * pi .* raw ./ sum(raw)
     edges = similar(delta, N + 1)
     edges[1] = 0.0
