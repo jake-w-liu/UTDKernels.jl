@@ -56,6 +56,13 @@ tolerance; an uncertified value raises `DomainError`. `maxevals` is bounded to
 `63:10_000_000` for each transformed piece. The default relative tolerance is
 `2e-13` for binary64 and at least 128 machine epsilons for lower precision.
 
+For a complex coordinate the integrand can exceed the transition by orders of
+magnitude. On the ray ``\arg\zeta=\pi/4`` its peak grows as
+``\exp(|\zeta|^2/2)`` while the transition stays moderate. The pieces are then
+refined until their errors match the size of the result. If the cancellation
+leaves fewer digits than requested, the call raises `DomainError`; a larger
+`rtol` accepts the digits that remain.
+
 Unscaled positive saddle coordinates eventually exceed the active numeric
 range. Such calls fail rather than return `Inf` or a partial quadrature.
 

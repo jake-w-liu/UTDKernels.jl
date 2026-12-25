@@ -360,10 +360,11 @@ const CONTINUOUS_ALLOC_COEFFICIENTS =
             ForwardDiff.derivative(m -> real(transition(m, zeta; keywords...)), order),
             ForwardDiff.derivative(m -> imag(transition(m, zeta; keywords...)), order),
         )
-        for mu in (1.0, 2.0), radius in (3.0, 4.5, 5.5)
+        for mu in (0.7, 2.0), radius in (3.0, 4.5, 5.5)
             zeta = radius * cis(pi / 4)
             value, slope =
                 exp(big(zeta)^2) .* scaled_continuous_order_series(mu, zeta)
+            @test abs(transition(mu, zeta; rtol=1e-6) - value) <= 1e-6abs(value)
             @test abs(slope_of(mu, zeta; rtol=1e-6) - slope) <=
                   1e-6max(abs(value), abs(slope))
         end

@@ -742,6 +742,18 @@ function _continuous_integral(
     combined_value = near_result + tail_result
     estimated_error = _continuous_rescale_error(near_error, near_shift) +
                       _continuous_rescale_error(tail_error, tail_shift)
+    result_magnitude = convert(R, _continuous_quad_norm(combined_value))
+    if !L && reference === nothing && isfinite(result_magnitude) &&
+       result_magnitude < integrand_magnitude &&
+       estimated_error > max(atol, rtol * result_magnitude)
+        # The integrand of a complex coordinate can exceed the transition by
+        # orders of magnitude. The pieces then stopped too early.
+        return _continuous_integral(
+            order, coordinate;
+            rtol, atol, maxevals, real_shift, logarithmic_weight, centered_real,
+            reference=result_magnitude,
+        )
+    end
     return _continuous_certify(
         combined_value, estimated_error, rtol, atol, context,
     )
