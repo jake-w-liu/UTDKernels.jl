@@ -60,8 +60,9 @@ For a complex coordinate the integrand can exceed the transition by orders of
 magnitude. On the ray ``\arg\zeta=\pi/4`` its peak grows as
 ``\exp(|\zeta|^2/2)`` while the transition stays moderate. The pieces are then
 refined until their errors match the size of the result. If the cancellation
-leaves fewer digits than requested, the call raises `DomainError`; a larger
-`rtol` accepts the digits that remain.
+leaves fewer digits than requested, the integral is repeated with as many bits
+more as it costs. Such a call takes milliseconds; a larger `rtol` avoids it as
+long as binary64 keeps enough digits.
 
 Unscaled positive saddle coordinates eventually exceed the active numeric
 range. Such calls fail rather than return `Inf` or a partial quadrature.

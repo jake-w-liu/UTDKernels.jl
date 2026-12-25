@@ -599,12 +599,21 @@ function _continuous_integral(
     context = L ?
               "continuous-order parameter derivative" :
               "continuous-order transition"
-    reference === nothing ||
-        eps(R) * integrand_magnitude <= max(atol, rtol * reference) ||
-        throw(DomainError(
+    if reference !== nothing &&
+       eps(R) * integrand_magnitude > max(atol, rtol * reference)
+        # The cancellation leaves fewer digits than requested.
+        R === BigFloat && throw(DomainError(
             coordinate,
             "$context integrand cancels below the requested tolerance",
         ))
+        # A dynamic call compiles the wide quadrature only where it is needed.
+        return Base.invokelatest(
+            _continuous_integral_cancelled,
+            order, coordinate, integrand_magnitude;
+            rtol, atol, maxevals, real_shift, logarithmic_weight, centered_real,
+            reference=L ? reference : nothing,
+        )::typeof(coordinate)
+    end
     # Where the pieces cancel, their relative errors have to be smaller by the
     # ratio of the result to the integrand.
     cancellation = reference === nothing ? one(R) :
@@ -743,11 +752,14 @@ function _continuous_integral(
     estimated_error = _continuous_rescale_error(near_error, near_shift) +
                       _continuous_rescale_error(tail_error, tail_shift)
     result_magnitude = convert(R, _continuous_quad_norm(combined_value))
-    if !L && reference === nothing && isfinite(result_magnitude) &&
-       result_magnitude < integrand_magnitude &&
-       estimated_error > max(atol, rtol * result_magnitude)
+    if !L && isfinite(result_magnitude) &&
+       (reference === nothing ? 4result_magnitude < integrand_magnitude :
+        2result_magnitude < reference) &&
+       max(estimated_error, eps(R) * integrand_magnitude) >
+       max(atol, rtol * result_magnitude)
         # The integrand of a complex coordinate can exceed the transition by
-        # orders of magnitude. The pieces then stopped too early.
+        # orders of magnitude. The pieces then stopped too early, or their
+        # rounding errors matter.
         return _continuous_integral(
             order, coordinate;
             rtol, atol, maxevals, real_shift, logarithmic_weight, centered_real,
@@ -757,6 +769,43 @@ function _continuous_integral(
     return _continuous_certify(
         combined_value, estimated_error, rtol, atol, context,
     )
+end
+
+# Repeat a cancelled integral with as many bits more as its integrand exceeds
+# one. Where the size of the result is unknown, assume one or the size of a
+# smaller integrand. A result below that repeats the integration once more.
+function _continuous_integral_cancelled(
+    order::R,
+    coordinate::V,
+    integrand_magnitude::R;
+    rtol::R,
+    atol::R,
+    maxevals::Int,
+    real_shift::Real,
+    logarithmic_weight::Val,
+    centered_real::Val,
+    reference::Union{Nothing,R},
+)::V where {R<:AbstractFloat,V<:Number}
+    bits = 2precision(R) + max(0, exponent(integrand_magnitude)) + 64
+    wide_result = setprecision(BigFloat, bits) do
+        _continuous_integral(
+            BigFloat(order), _faddeeva_widen_bigfloat(coordinate);
+            rtol=BigFloat(rtol),
+            atol=BigFloat(atol),
+            maxevals,
+            real_shift=_faddeeva_widen_bigfloat(real_shift),
+            logarithmic_weight,
+            centered_real,
+            reference=BigFloat(
+                reference === nothing ? min(one(R), integrand_magnitude) : reference,
+            ),
+        )
+    end
+    result = convert(V, wide_result)
+    _number_isfinite(result) || throw(DomainError(
+        result, "continuous-order integral exceeds the active range",
+    ))
+    return result
 end
 
 function _continuous_integral_wide_ad(
