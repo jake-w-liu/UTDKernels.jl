@@ -212,10 +212,11 @@ end
 
 # Some supported AD packages compare only primal values in isequal. Wide
 # recovery must stabilize every requested nilpotent coefficient instead.
+# The residue of a cancelled sum has either sign, so +0 and -0 agree.
 function _scalar_isequal_all(a::Real,b::Real)
     aa=hasproperty(a,:partials);bb=hasproperty(b,:partials)
     aa==bb || return false
-    aa || return isequal(a,b)
+    aa || return a==b || isequal(a,b)
     _scalar_isequal_all(getproperty(a,:value),getproperty(b,:value)) || return false
     pa,pb=getproperty(a,:partials),getproperty(b,:partials)
     length(pa)==length(pb) || return false

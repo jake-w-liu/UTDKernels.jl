@@ -204,6 +204,12 @@ const NULL_ALLOC_BASE = ComplexF64[1.0, 0.2, -0.05]
             null_uniform_transition(k, 0.0im, [0.0, 3.0, 0.0, 0.0, 0.0, -4.0])
         end
         @test slope ≈ -6im / sqrt(pi) rtol=4eps()
+        # W_2 = z*W_1 at every z. The residue has either sign and rounds to
+        # +0 or to -0.
+        for R in (Float32, Float64), root in (3, 5, 7, 11), x in -0.7:0.2:0.7, y in 0:0.15:0.6
+            z = Complex{R}(x, y)
+            @test null_uniform_transition(R(root^2), z, [zero(z), z, Complex{R}(-root)]) == 0
+        end
     end
 
     @testset "shifted-null binomial basis" begin

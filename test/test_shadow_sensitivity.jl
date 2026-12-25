@@ -562,6 +562,13 @@ include("support/shadow_sensitivity_oracle.jl")
             @test ForwardDiff.partials(imag(value.second), 1) ≈
                   floatmax(R) / R(400) rtol=8eps(R)
         end
+        # A probe f0+g is linear in the coordinate g, so both corrections
+        # vanish. Their residue has either sign and rounds to +0 or to -0.
+        for R in (Float32, Float64), f0 in (R(0), R(2)), i in 0:6, j in 0:7
+            map_jet = R.((0.3 + 0.17i, 0.1j - 0.35, 0.4 - 0.13i, 0.7 + 0.09j))
+            value = shadow_sensitivity_pullback(f0, map_jet..., map_jet..., R(37.5))
+            @test all(==(f0), value)
+        end
     end
 
     @testset "finite-bandwidth bound and distributional orders" begin
