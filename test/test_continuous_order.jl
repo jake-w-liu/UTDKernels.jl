@@ -316,7 +316,9 @@ const CONTINUOUS_ALLOC_COEFFICIENTS =
                 z -> real(continuous_order_transition(mu, z)), zeta,
             ) ≈ 2r * real(adjacent) rtol=5e-12
         end
-        for T in (Float32, Float64), mu in T.((0.05, 0.4, 1.2, 2.6, 12, 42)),
+        # Near order zero the mass of the integral sits at the endpoint.
+        for T in (Float32, Float64),
+            mu in T.((1e-10, 1e-6, 0.05, 0.4, 1.2, 2.6, 12, 42)),
             zeta in T.((-12, -5, -2, -0.3, 0.9, 5, 20))
             value, slope = scaled_continuous_order_series(mu, zeta)
             f(order) = scaled_continuous_order_transition(order, zeta)
@@ -329,6 +331,8 @@ const CONTINUOUS_ALLOC_COEFFICIENTS =
         value, slope = exp(big(1.7)^2) .* scaled_continuous_order_series(26.0, -1.7)
         @test plain(26.0) ≈ value rtol=4e-13
         @test ForwardDiff.derivative(plain, 26.0) ≈ slope rtol=4e-13
+        value, slope = exp(big(1.7)^2) .* scaled_continuous_order_series(1e-6, -1.7)
+        @test ForwardDiff.derivative(plain, 1e-6) ≈ slope rtol=4e-13
         for T in (Float32, Float64), mu in T.((0.3, 1.2, 5.0))
             # At zero coordinate the mixed derivative is a digamma difference.
             mixed = ForwardDiff.derivative(zero(T)) do zeta

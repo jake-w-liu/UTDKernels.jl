@@ -415,8 +415,9 @@ function _continuous_small_order_baseline(
     near_shift::R,
     real_shift::Real,
     ::Val{C},
+    ::Val{L},
     ::Type{V},
-)::V where {R<:AbstractFloat,C,V<:Number}
+)::V where {R<:AbstractFloat,C,L,V<:Number}
     work_precision = max(192, 4precision(R))
     value = setprecision(BigFloat, work_precision) do
         wide_order = BigFloat(order)
@@ -426,7 +427,11 @@ function _continuous_small_order_baseline(
         logarithm = log(BigFloat(2)) - loggamma(wide_order / 2) -
                     wide_order * log(BigFloat(scale)) + wide_shift +
                     wide_exponent - BigFloat(near_shift) - log(wide_order)
-        convert(V, exp(logarithm))
+        # The endpoint average of log(u) is -1/order. It cancels the pole of
+        # digamma(order/2) = digamma(1 + order/2) - 2/order.
+        weight = L ? -log(BigFloat(scale)) - digamma(1 + wide_order / 2) / 2 :
+                 one(wide_order)
+        convert(V, exp(logarithm) * weight)
     end
     _number_isfinite(value) || throw(DomainError(
         value, "continuous-order endpoint baseline exceeds the active range",
@@ -613,14 +618,14 @@ function _continuous_integral(
     near_atol = _continuous_unscale_tolerance(final_piece_atol, near_shift)
     tail_atol = _continuous_unscale_tolerance(final_piece_atol, tail_shift)
     quadrature_order = L ? 31 : (real_coordinate <= R(-8) ? 7 : 15)
-    if !L && order < R(0.01)
+    if order < R(0.01)
         zero_u = zero(R)
         exponent_at_zero = _continuous_real_exponent(
             zero_u, coordinate, centered_real,
         )
         baseline = _continuous_small_order_baseline(
             order, scale, exponent_at_zero, near_shift, real_shift,
-            centered_real, typeof(coordinate),
+            centered_real, logarithmic_weight, typeof(coordinate),
         )
         correction = function (scaled_u::R)
             iszero(scaled_u) && return zero(coordinate)
@@ -632,9 +637,10 @@ function _continuous_integral(
                              2im * (imag(coordinate) * u)
             log_magnitude = base + (order - one(R)) * log(scaled_u) +
                             exponent_at_zero - near_shift
-            return _continuous_exp_expm1_product(
+            value = _continuous_exp_expm1_product(
                 log_magnitude, exponent_delta, typeof(coordinate), R,
             )
+            return L ? (log(scaled_u) - log(scale) - digamma_term) * value : value
         end
         correction_value, correction_error = quadgk(
             correction, zero(R), one(R);
@@ -1213,12 +1219,13 @@ function _continuous_order_parameter_derivative(
     ))
     # The error is certified against the size of the transition. The peak of
     # the integrand estimates it on the real axis, where nothing cancels, but
-    # it exceeds the transition by any factor at complex coordinates.
+    # it exceeds the transition by any factor at complex coordinates. For
+    # orders near zero the mass sits at the endpoint and not at the peak.
     reference = nothing
     point = complex(
         _primal_value(real(coordinate)), _primal_value(imag(coordinate)),
     )
-    if !iszero(imag(point))
+    if !iszero(imag(point)) || order < R(0.01)
         transition === nothing && (transition = scaled ?
             scaled_continuous_order_transition(order, real(point); rtol, atol, maxevals) :
             continuous_order_transition(order, point; rtol, atol, maxevals))
