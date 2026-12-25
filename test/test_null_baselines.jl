@@ -95,7 +95,9 @@ end
                 NU.wedge_diffracted_model(k, p, i, 2, pol; pv_tol=tol)
         @test total ≈ sommerfeld(k, p, i, pol)[1] atol=64eps(T)
     end
-    for n in (1.2, 1.5), (p, q) in ((0.0, 1e-9), (n*π, n*π-1e-9)), i in (0.6, 2.3), pol in (:soft, :hard)
+    # The azimuth of a face can round beyond it.
+    for n in (1.2, 1.5), (p, q) in ((0.0, 1e-9), (-eps(), 1e-9), (n*π, n*π-1e-9), (nextfloat(n*π), n*π-1e-9)),
+        i in (0.6, 2.3), pol in (:soft, :hard)
         @test NU.wedge_diffracted(6.25, p, i, n, pol) ≈ NU.wedge_diffracted(6.25, q, i, n, pol) atol=1e-7
     end
     # Reflecting the wedge in its bisector exchanges the faces. More than
@@ -106,7 +108,7 @@ end
         abs(p-i) > π && @test iszero(go)
     end
     # A source on either soft face coincides with its own image.
-    for n in (1.5, 2), (p, i) in ((1, 0), (n*π-1, n*π))
+    for n in (1.5, 2), (p, i) in ((1, 0), (1, -eps()), (n*π-1, n*π), (n*π-1, nextfloat(n*π)))
         @test abs(NU.wedge_go(6.25, p, i, n, :soft)) < 64eps()
     end
     @test all(isfinite, NU.moment_int_plane(-40im, 2))

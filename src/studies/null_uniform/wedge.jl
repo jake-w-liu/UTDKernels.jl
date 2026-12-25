@@ -166,7 +166,8 @@ end
 
 Geometrical-optics part of the wedge field for a source at φ_i with faces
 at φ = 0 and φ = Nπ.  Covers the incident wave and single reflections off
-lit faces.  An observer on a face receives the limit from the exterior.
+lit faces.  An observer on a face, within the rounding of its azimuth,
+receives the limit from the exterior.
 With `half_weight=false` each constituent is counted only
 strictly inside its lit sector (the boundary value itself is not
 assigned).  With `half_weight=true` the symmetric half-residue boundary
@@ -212,7 +213,9 @@ function _wedge_go(Krho, phi, phi_i, N, polarization, half_weight, pv_tol)
     # Accumulate the phases in at least binary64.
     k, p, i, n = (Krho, p, i, n) .+ 0.0
     u = zero(complex(zero(k) * p))
-    0 <= x <= h*t || return u
+    # The azimuth of a face can round beyond it.
+    slack(angle) = 2max(eps(float(UTDKernels._primal_value(angle))), eps(h*t))
+    -slack(phi) <= x <= h*t + slack(phi) || return u
     w = weight(direct)
     u += w * cis(k * cos(p-i))
     sign = polarization === :soft ? -1 : 1
@@ -222,7 +225,7 @@ function _wedge_go(Krho, phi, phi_i, N, polarization, half_weight, pv_tol)
         phase = x+a <= 2t ? p+i : p+i-2n*UTDKernels._typed_pi(n)
         u += sign * weight(reflected) * cis(k * cos(phase))
     else
-        if 0 <= a < t
+        if -slack(phi_i) <= a < t
             u += sign * weight(reflected) * cis(k * cos(p+i))
         end
         if a > (h-1)*t
