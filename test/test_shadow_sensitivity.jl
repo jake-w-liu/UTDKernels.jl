@@ -180,6 +180,23 @@ include("support/shadow_sensitivity_oracle.jl")
                 _shadow_oracle_near_real_switch(local_q),
             ) <= 4eps(Float64)
         end
+        # Next to the imaginary axis the switch has order one and turns fast.
+        for R in (Float32, Float64), height in R.((60, 1e3, 1e6, 1e8)),
+            offset in R.((-0.4, 0, 0.4)), side in (-1, 1)
+            local_q = complex(offset / height, side * height / 3)
+            @test _shadow_relative_error(
+                shadow_switch(local_q), _shadow_oracle_near_real_switch(local_q),
+            ) <= 8eps(R)
+            for direction in (one(local_q), one(local_q) * im)
+                slope(part) = ForwardDiff.derivative(
+                    t -> part(shadow_switch(local_q + t * direction)), zero(R),
+                )
+                @test _shadow_relative_error(
+                    complex(slope(real), slope(imag)),
+                    _shadow_oracle_switch_derivative(local_q, direction),
+                ) <= 16eps(R)
+            end
+        end
         for R in (Float32, Float64), q in R.((-10, 10, -1e10, 1e10))
             tangent = floatmax(R)
             differentiated = @inferred shadow_switch(

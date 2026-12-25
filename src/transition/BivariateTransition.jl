@@ -71,7 +71,8 @@ end
 
 function _bivariate_far_switch(value::C)::C where {C<:Complex}
     x = real(value)
-    lit = _primal_value(x) > 0
+    # The scaled function stays bounded where Re(argument) >= 0.
+    lit = _primal_value(x) > _primal_value(imag(value))
     half = (lit ? value : -value) / 2
     argument = complex(real(half) - imag(half), real(half) + imag(half))
     tail = erfcx(argument) / 2
@@ -98,7 +99,7 @@ function _bivariate_fresnel_switch(x::Number)
     value = complex(float(real(x)), float(imag(x)))
     _validate_bivariate_coordinate(value, "transition coordinate")
     re, im_part = _primal_value(real(value)), _primal_value(imag(value))
-    if re isa Union{Float16,Float32,Float64} && abs(re) >= 8 && abs(im_part) <= abs(re) / 8
+    if re isa Union{Float16,Float32,Float64} && hypot(re, im_part) >= 8
         result = _bivariate_far_switch(value)
         _number_isfinite(result) || throw(DomainError(
             x, "bivariate one-boundary transition is non-finite",

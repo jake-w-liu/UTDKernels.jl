@@ -74,7 +74,7 @@ function _shadow_oracle_near_real_switch(
 ) where {R<:AbstractFloat}
     return setprecision(BigFloat, precision) do
         wide_q = complex(BigFloat(real(q)), BigFloat(imag(q)))
-        positive = real(wide_q) > 0
+        positive = real(wide_q) > imag(wide_q)
         negative_q = positive ? -wide_q : wide_q
         argument = -cispi(BigFloat(0.25)) * negative_q
         inverse_square = inv(argument * argument)

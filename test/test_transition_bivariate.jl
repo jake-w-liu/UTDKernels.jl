@@ -161,7 +161,8 @@ bivariate_relerr(got, reference; floor=1e-2) =
 
     @testset "phase and damping of the one-boundary far tail" begin
         for x in (-1.0e6, -1.0e8 - 0.125, -2.0^400,
-                  -1.0e8 + 1.0e-8im, -1.0e8 - 1.0e-8im)
+                  -1.0e8 + 1.0e-8im, -1.0e8 - 1.0e-8im,
+                  -1.0e-8 + 1.0e8im, 1.0e-8 + (1.0e8 + 0.125)im)
             tail, slope = setprecision(BigFloat, 320) do
                 v = Complex{BigFloat}(x)
                 z = -(1 + im) * v / 2

@@ -20,7 +20,10 @@ complementary-error-function tail on the shadow side and symmetry on the
 illuminated side. The oscillatory quadratic phase is reduced in an
 exponent-aware bounded-precision workspace from the exact stored binary
 coordinate before conversion, so a rounded ``q^2`` cannot change the phase by
-an order-one angle.
+an order-one angle. Other complex coordinates with ``|q|>8`` keep the same
+exact phase. They multiply it by the scaled complementary error function,
+which stays bounded on one side of the line
+``\operatorname{Re}q=\operatorname{Im}q``, and use symmetry on the other.
 
 ```@example shadow-sensitivity
 using UTDKernels

@@ -436,8 +436,9 @@ end
 Evaluate the canonical Fresnel switch
 `erfc(-exp(im*pi/4)*q)/2` for a finite binary real or complex signed
 coordinate. The convention is `exp(+i*omega*t)`, and `shadow_switch(0)` is
-exactly one half. Large coordinates in the near-real sector use a
-phase-accurate asymptotic tail. Array inputs are evaluated elementwise.
+exactly one half. Large coordinates retain the phase of their square: the
+near-real sector uses an asymptotic tail and the rest the scaled
+complementary error function. Array inputs are evaluated elementwise.
 """
 function shadow_switch(q::Number)
     coordinate, R = _shadow_complex_value(q, "shadow coordinate q")
@@ -468,8 +469,26 @@ function shadow_switch(q::Number)
         return value
     end
 
-    _shadow_quadratic_phase(work_coordinate, "shadow switch")
     argument = -_shadow_quarter_phase(real(work_coordinate)) * work_coordinate
+    if hypot(primal_real, primal_imag) > R(8)
+        # The backend would round q^2 before it reduces the phase. Take the
+        # Gaussian from the original coordinate. The scaled function is
+        # bounded on the side Re(argument) >= 0; the other side is lit.
+        lit = primal_real > primal_imag
+        bounded = erfcx(lit ? -argument : argument) / 2
+        work_precision = _shadow_coordinate_work_precision(work_coordinate, R)
+        value = setprecision(BigFloat, work_precision) do
+            wide_coordinate = _faddeeva_widen_bigfloat(work_coordinate)
+            scaled = exp(-im * wide_coordinate * wide_coordinate) * bounded
+            convert(typeof(coordinate), lit ? one(scaled) - scaled : scaled)
+        end
+        _number_isfinite(value) || throw(DomainError(
+            q, "shadow switch exceeds the active numeric range",
+        ))
+        return value
+    end
+
+    _shadow_quadratic_phase(work_coordinate, "shadow switch")
     value = try
         convert(typeof(coordinate), erfc(argument) / 2)
     catch error
