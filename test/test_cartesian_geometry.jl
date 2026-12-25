@@ -1,5 +1,6 @@
 module CartesianStudyGeometryTests
 using Test,ForwardDiff,UTDKernels
+using SpecialFunctions: erfc
 const F=UTDKernels.FaceEdge
 @testset "Canonical Cartesian geometry contracts" begin
     for scale in (1e-200,1.,1e200)
@@ -408,6 +409,28 @@ end
         polygon=F.PolygonScatterer([(z,z),(x,x),(z,2x)])
         total(h)=F.polygon_total(polygon,(h,-x),z,4x,pol)
         @test abs(total(prevfloat(z))-total(z))<8eps(T)
+    end
+end
+
+@testset "Both images of a screen boundary take the same side" begin
+    # Sommerfeld's branch U(b)=exp(iK*cos(b))*erfc(-exp(i*pi/4)*sqrt(2K)*cos(b/2))/2
+    # and its second derivative. The total field is smooth across a boundary.
+    function curvature(b,K)
+        A=cispi(.25)*cis(-K)*sqrt(K/2)/sqrt(pi)
+        u=cis(K*cos(b))*erfc(-cispi(.25)*sqrt(2K)*cos(b/2))/2
+        slope=-im*K*sin(b)*u-A*sin(b/2)
+        return -im*K*(cos(b)*u+sin(b)*slope)-A*cos(b/2)/2
+    end
+    for K in (3.,40.), q in (.4,1.1,2.6,4.,5.2), center in (q+pi,q-pi,pi-q,3pi-q), h in (-1e-15,0.,1e-15), pol in (:soft,:hard)
+        .05<center<2pi-.05 || continue
+        p=center+h
+        function total(t)
+            d=F.wedge_cartesian_detunings(p+t,q,2.,(1.,0.),(1.,0.),(cos(p+t),sin(p+t)),(cos(q),sin(q)))
+            c=F.wedge_coefficients(p+t,q,2.,K,1.;detunings=d)
+            return sum(F.wedge_go_terms(p+t,q,2.,K,1.,pol;detunings=d))+(pol===:soft ? c.Ds : c.Dh)*cis(-K)
+        end
+        second=ForwardDiff.derivative(t->ForwardDiff.derivative(total,t),0.)
+        @test second≈curvature(p-q,K)+(pol===:soft ? -1 : 1)*curvature(p+q,K) atol=1e-12K^2
     end
 end
 

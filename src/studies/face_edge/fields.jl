@@ -117,14 +117,28 @@ function wedge_pair_terms(phi::Real, phip::Real, n::Real, k::Real, L::Real; detu
     terms = UTDKernels._pec_four_terms(phi, phip, n)
     detunings === nothing || (length(detunings)==4 && all(isfinite,detunings)) || throw(ArgumentError("detunings must contain four finite local offsets"))
     threshold=UTDKernels._kp_transition_threshold(phi,phip,n)
+    screen = UTDKernels._primal_value(n)==2 && UTDKernels._scalar_exact_zero(n-2) && isfinite(L)
     values = ntuple(4) do j
         # Angular calls share both factors and the one-sided curvature
         # of the PEC kernel. Cartesian offsets carry their own signed
         # crossing data and must survive angular rounding.
         detunings === nothing && return UTDKernels._pec_kp_term(
             j, terms, n, k, L, inv(sqrt(k)), phi, phip)
+        a = UTDKernels._kp_term_distance(terms,j,n)
+        # On a fixed half-plane the partner of a pole is tan(d)F. Form it
+        # from the signed offset d of the pole, as `_pec_kp_term` does.
+        # The side of the rounded azimuths can reverse its curvature.
+        if screen && abs(UTDKernels._primal_value(a))<=threshold &&
+           abs(sin(UTDKernels._primal_value(terms.psi[j])))>0.5
+            d = detunings[isodd(j) ? j+1 : j-1]
+            if abs(UTDKernels._primal_value(d))<=0.25
+                return UTDKernels._cot_F_regularized(d,2sin(2d)^2,k,L;
+                    n=n, detuning=d, negative_side=_wedge_negative_offset(d,detunings),
+                    transition_threshold=threshold, scale=inv(sqrt(k))*tan(d)^2)
+            end
+        end
         offset = detunings[j]
-        UTDKernels._cot_F_regularized(terms.psi[j],UTDKernels._kp_term_distance(terms,j,n),k,L;
+        UTDKernels._cot_F_regularized(terms.psi[j],a,k,L;
             n=n, detuning=offset, negative_side=_wedge_negative_offset(offset,detunings),
             transition_threshold=threshold, scale=inv(sqrt(k)))
     end
