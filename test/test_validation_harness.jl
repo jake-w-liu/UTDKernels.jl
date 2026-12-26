@@ -142,9 +142,13 @@ end
     @test main(["first.csv", "second.csv"]; verbose=false) == 2
 end
 
-module MonopoleExamples
-using SpecialFunctions: besselj0, besselj1
+# Each stand-alone example includes its own copy of common.jl.
+module SquareMonopoleExample
 include(joinpath(@__DIR__, "..", "examples", "example_13_6.jl"))
+end
+
+module DiskMonopoleExample
+using SpecialFunctions: besselj0, besselj1
 include(joinpath(@__DIR__, "..", "examples", "example_13_7.jl"))
 
 # Diffracted field of the rim of a disk. The integral over the rim has the ray
@@ -161,16 +165,16 @@ end
 @testset "Monopole examples add the far edge with its own sign" begin
     # Half a turn about the monopole leaves the ground plane unchanged, so the
     # field on the axis vanishes above and below it.
-    square = redirect_stdout(MonopoleExamples.run_example_13_6, devnull)
+    square = redirect_stdout(SquareMonopoleExample.run_example_13_6, devnull)
     peak = maximum(abs, square.total)
     @test abs(square.total[begin]) < 0.02peak
     @test abs(square.total[end]) < 0.02peak
 
-    disk = redirect_stdout(MonopoleExamples.run_example_13_7, devnull)
+    disk = redirect_stdout(DiskMonopoleExample.run_example_13_7, devnull)
     for theta_deg in (40.25, 60.25, 75.25, 105.25, 120.25, 140.25)
         theta = deg2rad(theta_deg)
         optics = theta_deg < 90 ? cos(π / 2 * cos(theta)) / sin(theta) : 0.0
         diffracted = disk.total[findfirst(==(theta_deg), disk.theta_deg)] - optics
-        @test diffracted ≈ MonopoleExamples.rim_integral(theta, 2π, 2.032) rtol=0.1
+        @test diffracted ≈ DiskMonopoleExample.rim_integral(theta, 2π, 2.032) rtol=0.1
     end
 end
