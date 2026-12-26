@@ -457,7 +457,7 @@ using ForwardDiff
         L = 1.3
         terms = UTDKernels.kp_four_terms(1.2, 0.7, wedge_n(w))
         expected_X1 = round(k * L * terms.aj[1]; digits=6)
-        output = mktemp() do _, io
+        printed(k, L) = mktemp() do _, io
             redirect_stdout(io) do
                 inspect_kp_terms(w, ang, k, L)
             end
@@ -465,7 +465,11 @@ using ForwardDiff
             seekstart(io)
             read(io, String)
         end
-        @test occursin("X=$(expected_X1)", output)
+        @test occursin("X=$(expected_X1)", printed(k, L))
+        # F = 1 at an infinite distance, for a complex wavenumber as well.
+        for k in (2.0, 2.0 - 1.0im, k)
+            @test count("F=1.0 + 0.0im", printed(k, Inf)) == 4
+        end
     end
 
     @testset "invalid public inputs fail before numerical work" begin

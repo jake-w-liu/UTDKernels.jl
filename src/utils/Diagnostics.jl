@@ -22,7 +22,9 @@ function inspect_kp_terms(wedge::Wedge, ang::RayAngles, k::Number, L::Number)
         Nj  = terms.Nj[j]
         aj  = 2 * report.gj[j]^2
         Xj  = report.Xj[j]
-        Fj  = F_utd(Xj)
+        # An infinite argument of a complex wavenumber has the same limit F = 1
+        # that the coefficient uses.
+        Fj  = isinf(Xj) ? one(complex(float(real(Xj)))) : F_utd(Xj)
         println("Term $j: ψ=$(round(psi, digits=4)), N=$Nj, " *
                 "a=$(round(aj, digits=6)), X=$(round(Xj, digits=6)), " *
                 "F=$(round(Fj, digits=6)), cot(ψ)=$(round(cot(psi), digits=6))")
