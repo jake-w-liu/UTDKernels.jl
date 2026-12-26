@@ -12,6 +12,8 @@ using SpecialFunctions: digamma, erfc, loggamma
 const _CONTINUOUS_DEFAULT_RTOL = 2e-13
 const _CONTINUOUS_DEFAULT_ATOL = 0.0
 const _CONTINUOUS_DEFAULT_MAXEVALS = 1_000_000
+# A wide evaluation takes some 20 microseconds.
+const _CONTINUOUS_WIDE_MAXEVALS = 100_000
 const _CONTINUOUS_MAXEVALS = 10_000_000
 const _CONTINUOUS_MOMENT_MAX_ORDER = 64
 const _CONTINUOUS_RANGE_MARGIN = 16
@@ -449,6 +451,7 @@ function _continuous_integral(
     logarithmic_weight::Val{L}=Val(false),
     centered_real::Val{C}=Val(false),
     reference::Union{Nothing,R}=nothing,
+    node_order::Union{Nothing,Int}=nothing,
 )::Complex{T} where {R<:AbstractFloat,T<:Real,L,C}
     log_normalizer = _continuous_log_normalizer(order, "continuous order mu")
     real_coordinate = convert(R, _primal_value(real(coordinate)))
@@ -602,17 +605,15 @@ function _continuous_integral(
     if reference !== nothing &&
        eps(R) * integrand_magnitude > max(atol, rtol * reference)
         # The cancellation leaves fewer digits than requested.
-        R === BigFloat && throw(DomainError(
-            coordinate,
-            "$context integrand cancels below the requested tolerance",
-        ))
-        # A dynamic call compiles the wide quadrature only where it is needed.
-        return Base.invokelatest(
-            _continuous_integral_cancelled,
-            order, coordinate, integrand_magnitude;
-            rtol, atol, maxevals, real_shift, logarithmic_weight, centered_real,
-            reference=L ? reference : nothing,
-        )::typeof(coordinate)
+        (R === BigFloat || integrand_magnitude >= floatmax(R) / 2) &&
+            throw(DomainError(
+                coordinate,
+                "$context integrand cancels below the requested tolerance",
+            ))
+        return _continuous_integral_cancelled(
+            order, coordinate, integrand_magnitude, rtol, atol, maxevals,
+            real_shift, logarithmic_weight, centered_real, L ? reference : nothing,
+        )
     end
     # Where the pieces cancel, their relative errors have to be smaller by the
     # ratio of the result to the integrand.
@@ -626,7 +627,8 @@ function _continuous_integral(
     )
     near_atol = _continuous_unscale_tolerance(final_piece_atol, near_shift)
     tail_atol = _continuous_unscale_tolerance(final_piece_atol, tail_shift)
-    quadrature_order = L ? 31 : (real_coordinate <= R(-8) ? 7 : 15)
+    quadrature_order = node_order !== nothing ? node_order :
+                       L ? 31 : (real_coordinate <= R(-8) ? 7 : 15)
     if order < R(0.01)
         zero_u = zero(R)
         exponent_at_zero = _continuous_real_exponent(
@@ -752,32 +754,46 @@ function _continuous_integral(
     estimated_error = _continuous_rescale_error(near_error, near_shift) +
                       _continuous_rescale_error(tail_error, tail_shift)
     result_magnitude = convert(R, _continuous_quad_norm(combined_value))
-    if !L && isfinite(result_magnitude) &&
-       (reference === nothing ? 4result_magnitude < integrand_magnitude :
-        2result_magnitude < reference) &&
+    if isfinite(result_magnitude) &&
+       4(L ? expected_magnitude : result_magnitude) < integrand_magnitude &&
        max(estimated_error, eps(R) * integrand_magnitude) >
        max(atol, rtol * result_magnitude)
         # The integrand of a complex coordinate can exceed the transition by
         # orders of magnitude. The pieces then stopped too early, or their
         # rounding errors matter.
-        return _continuous_integral(
-            order, coordinate;
-            rtol, atol, maxevals, real_shift, logarithmic_weight, centered_real,
-            reference=result_magnitude,
-        )
+        if !L && (reference === nothing || 2result_magnitude < reference)
+            return _continuous_integral(
+                order, coordinate;
+                rtol, atol, maxevals, real_shift, logarithmic_weight,
+                centered_real, reference=result_magnitude, node_order,
+            )
+        elseif R !== BigFloat
+            return _continuous_integral_cancelled(
+                order, coordinate, integrand_magnitude, rtol, atol, maxevals,
+                real_shift, logarithmic_weight, centered_real,
+                L ? reference : nothing,
+            )
+        end
     end
     return _continuous_certify(
         combined_value, estimated_error, rtol, atol, context,
     )
 end
 
+# A dynamic call compiles the wide quadrature only where it is needed.
+_continuous_integral_cancelled(order, coordinate, parameters...) =
+    Base.invokelatest(
+        _continuous_integral_wide, order, coordinate, parameters...,
+    )::typeof(coordinate)
+
 # Repeat a cancelled integral with as many bits more as its integrand exceeds
 # one. Where the size of the result is unknown, assume one or the size of a
-# smaller integrand. A result below that repeats the integration once more.
-function _continuous_integral_cancelled(
+# smaller integrand. A result below that repeats the integration once more. An
+# order that follows the precision keeps the number of evaluations moderate.
+function _continuous_integral_wide(
     order::R,
     coordinate::V,
-    integrand_magnitude::R;
+    integrand_magnitude::R,
     rtol::R,
     atol::R,
     maxevals::Int,
@@ -786,19 +802,30 @@ function _continuous_integral_cancelled(
     centered_real::Val,
     reference::Union{Nothing,R},
 )::V where {R<:AbstractFloat,V<:Number}
-    bits = 2precision(R) + max(0, exponent(integrand_magnitude)) + 64
+    bits = 64cld(2precision(R) + max(0, exponent(integrand_magnitude)) + 64, 64)
+    # The Gaussian ends about sqrt(bits) beyond its center. Two evaluations for
+    # each radian of the phase are the least that can resolve the integrand.
+    evaluation_limit = min(maxevals, _CONTINUOUS_WIDE_MAXEVALS)
+    extent = max(0.0, Float64(_primal_value(real(coordinate)))) + sqrt(bits)
+    4 * abs(Float64(_primal_value(imag(coordinate)))) * extent <= evaluation_limit ||
+        throw(DomainError(
+            coordinate,
+            "continuous-order integrand oscillates too fast for $evaluation_limit " *
+            "wide evaluations",
+        ))
     wide_result = setprecision(BigFloat, bits) do
         _continuous_integral(
             BigFloat(order), _faddeeva_widen_bigfloat(coordinate);
             rtol=BigFloat(rtol),
             atol=BigFloat(atol),
-            maxevals,
+            maxevals=evaluation_limit,
             real_shift=_faddeeva_widen_bigfloat(real_shift),
             logarithmic_weight,
             centered_real,
             reference=BigFloat(
                 reference === nothing ? min(one(R), integrand_magnitude) : reference,
             ),
+            node_order=bits ÷ 8,
         )
     end
     result = convert(V, wide_result)

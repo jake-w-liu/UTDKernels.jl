@@ -369,6 +369,15 @@ const CONTINUOUS_ALLOC_COEFFICIENTS =
             @test abs(slope_of(mu, zeta; rtol) - slope) <=
                   tolerance * max(abs(value), abs(slope))
         end
+        # A fast oscillation cancels, too. One that the bounded wide rule
+        # cannot resolve is refused before the first evaluation.
+        for mu in (0.7, 1.7, 3.0)
+            value = exp(big(30.0im)^2) *
+                    first(scaled_continuous_order_series(mu, 30.0im))
+            @test abs(transition(mu, 30.0im) - value) <= 2e-13abs(value)
+        end
+        @test_throws DomainError transition(0.7, 1e5im)
+        @test (@allocated try transition(0.7, 1e5im) catch end) < 10^8
     end
 
     @testset "scaled saddle branch" begin

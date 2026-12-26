@@ -61,8 +61,10 @@ magnitude. On the ray ``\arg\zeta=\pi/4`` its peak grows as
 ``\exp(|\zeta|^2/2)`` while the transition stays moderate. The pieces are then
 refined until their errors match the size of the result. If the cancellation
 leaves fewer digits than requested, the integral is repeated with as many bits
-more as it costs. Such a call takes milliseconds; a larger `rtol` avoids it as
-long as binary64 keeps enough digits.
+more as it costs. Such a call takes from tens of milliseconds to some seconds; a
+larger `rtol` avoids it as long as binary64 keeps enough digits. Where the
+integrand exceeds the range of the input type, on this ray from
+``|\zeta|\approx37`` in binary64, the call raises `DomainError`.
 
 Unscaled positive saddle coordinates eventually exceed the active numeric
 range. Such calls fail rather than return `Inf` or a partial quadrature.
