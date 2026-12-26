@@ -44,6 +44,26 @@ function validation_cli_result(csvfile::AbstractString)
     return (exitcode=process.exitcode, output=String(take!(output)))
 end
 
+@testset "WDC image boundaries and the original thresholds" begin
+    # The four cotangent poles repeat every 360n degrees.
+    for (n,phi,phip) in ((0.75,75.,15.), (0.75,105.,15.), (0.75,30.,120.),
+                         (1.25,210.,60.), (1.5,225.,45.), (1.75,135.,315.))
+        @test boundary_distance_deg(phi,phip,n)==0
+        @test boundary_distance_deg(phi+0.25,phip,n)==0.25
+    end
+    @test boundary_distance_deg(89.,45.,1.5)==46
+    # Extra images retain the 2.5% check, including the exact branch value.
+    # A 4% reflected-component error must still fail, even one degree away.
+    for phi in (75.,76.,105.,106.)
+        n,R,phip=0.75,1.,15.
+        u=compute_utd(n,R,phi,phip)
+        row(scale)=join((n,R,phi,phip,reim(u.Ds)...,reim(u.Dh)...,reim(u.Di)...,reim(scale*u.Dr)...),",")
+        with_wdc_fixture([row(1.),row(1.04)]) do path
+            @test run_comparison(;verbose=false,csvfile=path)==(passed=1,failed=1,skipped=0)
+        end
+    end
+end
+
 @testset "WDC validation harness fails closed" begin
     @test compare_transition_function(; verbose=false) <= MATLAB_FTF_TOL
 

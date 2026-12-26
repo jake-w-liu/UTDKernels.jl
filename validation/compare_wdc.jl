@@ -99,18 +99,22 @@ function smart_err(a::Complex, b::Complex; abs_floor::Float64=1e-4)
     return abs(a - b) / max(abs(b), abs(a), abs_floor)
 end
 
-"""
-Distance in degrees from phi to nearest ISB, RSB, or face boundary.
-"""
+"""Distance in degrees to either face or the nearest of all four image poles."""
 function boundary_distance_deg(phi_deg, phip_deg, n)
-    isb = 180.0 + phip_deg
-    rsb = 180.0 - phip_deg
-    max_angle = n * 180.0
-    d_isb = abs(phi_deg - isb)
-    d_rsb = abs(phi_deg - rsb)
-    d_face_lo = phi_deg
-    d_face_hi = max_angle - phi_deg
-    return min(d_isb, d_rsb, d_face_lo, d_face_hi)
+    opening = n * 180.0
+    distance = min(abs(phi_deg), abs(opening - phi_deg))
+    # cot((π ± β)/(2n)) has a pole when π ± β is a multiple of 2nπ.
+    for beta in (phi_deg - phip_deg, phi_deg + phip_deg), sign in (-1, 1)
+        distance = min(distance, abs(rem(180.0 + sign * beta, 2opening, RoundNearest)))
+    end
+    return distance
+end
+
+# The original WDC tolerances use only the two principal boundaries and
+# the faces. Keep that criterion so no extra image loosens a comparison.
+function primary_boundary_distance_deg(phi_deg, phip_deg, n)
+    return min(abs(phi_deg - (180.0 + phip_deg)), abs(phi_deg - (180.0 - phip_deg)),
+               phi_deg, n * 180.0 - phi_deg)
 end
 
 function run_comparison(; verbose=true, csvfile::AbstractString=CSV_FILE)
@@ -123,13 +127,14 @@ function run_comparison(; verbose=true, csvfile::AbstractString=CSV_FILE)
 
     # Categorize each test case
     categories = Dict{String, Vector{NamedTuple}}()
-    for cat in ["away", "near_bnd", "exact_bnd", "degenerate", "small_kL_bnd"]
+    order = ("away", "near_bnd", "small_kL_bnd", "near_image", "exact_image", "exact_bnd", "degenerate")
+    for cat in order
         categories[cat] = NamedTuple[]
     end
 
     for row in rows
         kL = 2π * row.R
-        d_bnd = boundary_distance_deg(row.phi_deg, row.phip_deg, row.n)
+        d_bnd = primary_boundary_distance_deg(row.phi_deg, row.phip_deg, row.n)
 
         if row.n == 1.0
             push!(categories["degenerate"], row)
@@ -140,13 +145,17 @@ function run_comparison(; verbose=true, csvfile::AbstractString=CSV_FILE)
         elseif d_bnd < 2.0
             push!(categories["near_bnd"], row)
         else
-            push!(categories["away"], row)
+            distance = boundary_distance_deg(row.phi_deg, row.phip_deg, row.n)
+            group = distance < 0.15 ? "exact_image" : distance < 2.0 ? "near_image" : "away"
+            push!(categories[group], row)
         end
     end
 
     # Per-category tolerances (for the smart_err metric)
     tols = Dict(
         "away"         => 0.025,   # 2.5% — limited by MATLAB FTF table accuracy
+        "near_image"   => 0.025,
+        "exact_image"  => 0.025,
         "near_bnd"     => 0.10,    # 10% — both regularizations differ near poles
         "exact_bnd"    => Inf,     # skip — sign ambiguity at exact boundary
         "small_kL_bnd" => 0.20,    # 20% — MATLAB FTF is very crude at small x
@@ -155,8 +164,10 @@ function run_comparison(; verbose=true, csvfile::AbstractString=CSV_FILE)
 
     cat_labels = Dict(
         "away"         => "Away from boundaries",
-        "near_bnd"     => "Near boundary (d < 2°)",
-        "exact_bnd"    => "Exact boundary (d < 0.15°)",
+        "near_image"   => "Near an additional image boundary (0.15° ≤ d < 2°)",
+        "exact_image"  => "Additional image boundary (d < 0.15°)",
+        "near_bnd"     => "Near principal boundary or face (0.15° ≤ d < 2°)",
+        "exact_bnd"    => "Principal boundary or face (d < 0.15°)",
         "small_kL_bnd" => "Small kL near boundary",
         "degenerate"   => "Degenerate (n=1.0, flat plate)",
     )
@@ -171,7 +182,7 @@ function run_comparison(; verbose=true, csvfile::AbstractString=CSV_FILE)
         println("="^80)
     end
 
-    for cat in ["away", "near_bnd", "small_kL_bnd", "exact_bnd", "degenerate"]
+    for cat in order
         cat_rows = categories[cat]
         tol = tols[cat]
         label = cat_labels[cat]
