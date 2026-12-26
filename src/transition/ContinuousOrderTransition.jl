@@ -1023,7 +1023,7 @@ function _continuous_order_two_tail(z::ComplexF64)
                    (2pole + 2pi * im / h * wave * factor)
 end
 
-function _continuous_order_two_transition(
+function _continuous_order_two_wide(
     coordinate::C,
     ::Type{R},
 ) where {C<:Number,R<:AbstractFloat}
@@ -1033,16 +1033,20 @@ function _continuous_order_two_transition(
         iszero(real_primal) ? 0 : max(0, exponent(abs(real_primal))),
         iszero(imag_primal) ? 0 : max(0, exponent(abs(imag_primal))),
     )
-    radius_large = hypot(BigFloat(real_primal), BigFloat(imag_primal)) > 8
-    value = if radius_large || _number_contains_ad(coordinate)
-        work_precision = precision(R) + 2coordinate_bits + 192
-        setprecision(BigFloat, work_precision) do
-            wide_coordinate = _faddeeva_widen_bigfloat(coordinate)
-            wide_value = one(wide_coordinate) +
-                sqrt(BigFloat(pi)) * wide_coordinate *
-                _null_wide_faddeeva(-im * wide_coordinate)
-            convert(C, wide_value)
-        end
+    work_precision = precision(R) + 2coordinate_bits + 192
+    return setprecision(BigFloat, work_precision) do
+        z = _faddeeva_widen_bigfloat(coordinate)
+        convert(C, one(z) + sqrt(BigFloat(pi)) * z * _null_wide_faddeeva(-im * z))
+    end
+end
+
+function _continuous_order_two_transition(
+    coordinate::C,
+    ::Type{R},
+) where {C<:Number,R<:AbstractFloat}
+    radius = hypot(_primal_value(real(coordinate)), _primal_value(imag(coordinate)))
+    value = if radius > 8 || _number_contains_ad(coordinate)
+        _continuous_order_two_wide(coordinate, R)
     else
         scalar = zero(real(coordinate)) + _typed_pi(real(coordinate))
         product = sqrt(scalar) * coordinate * _faddeeva_w(-im * coordinate)
@@ -1055,7 +1059,10 @@ function _continuous_order_two_transition(
             wide = _faddeeva_widen_float64(coordinate)
             right = real(wide) > 0
             tail = _continuous_order_two_tail(right ? wide : -wide)
-            convert(C, right ? tail + 2sqrt(pi) * wide * exp(wide * wide) : tail)
+            result = right ? tail + 2sqrt(pi) * wide * exp(wide * wide) : tail
+            # Close to a complex zero the residue cancels even the tail.
+            abs(result) < abs(tail) / 8 ?
+                _continuous_order_two_wide(coordinate, R) : convert(C, result)
         end
     end
     _number_isfinite(value) || throw(DomainError(

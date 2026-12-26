@@ -41,10 +41,18 @@ end
     z::T,
 )::typeof(complex(float(zero(T)))) where {T<:Number}
     radius = float(_primal_value(abs(z)))
-    if radius > oftype(radius, _FADDEEVA_TAYLOR_RADIUS)
-        return _faddeeva_scaled_derivative_asymptotic(z, 0)
+    value = radius > oftype(radius, _FADDEEVA_TAYLOR_RADIUS) ?
+        _faddeeva_scaled_derivative_asymptotic(z, 0) : _faddeeva_erfcx(-im * z)
+    # In the lower half-plane the Gaussian residue can cancel the
+    # algebraic tail, of size 1/(sqrt(pi)*abs(z)). Recover the complete
+    # value before it is used as a moment or divided-difference seed.
+    if _primal_value(imag(z)) < 0 && radius > 1 &&
+       _primal_value(abs(value)) * radius < inv(8sqrt(pi))
+        return setprecision(BigFloat, 256) do
+            convert(_faddeeva_output_type(z), _null_wide_faddeeva(z))
+        end
     end
-    return _faddeeva_erfcx(-im * z)
+    return value
 end
 
 @inline function _faddeeva_scaled_derivative_seed(z::Number)

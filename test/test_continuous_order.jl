@@ -178,6 +178,23 @@ const CONTINUOUS_ALLOC_COEFFICIENTS =
         end
     end
 
+    @testset "Cancellation between the Gaussian residue and the algebraic tail" begin
+        # The independent power series retains more than 300 guard bits.
+        # Each pair brackets a cancellation inside or outside the direct disk.
+        for (mu, zeta) in ((1., 1.3548101281120062 + 1.9914668428338795im),
+                           (1., 5.968800287092307 + 6.2488772661175815im),
+                           (2., 2.6288721546937333 + 3.655972163784134im),
+                           (2., 5.563499376591264 + 6.267937665239664im)),
+            z in (zeta, conj(zeta), zeta * (1 + 1e-10))
+            target = exp(big(z)^2) * first(scaled_continuous_order_series(mu, z))
+            @test abs(continuous_order_transition(mu, z) - target) < 2e-13abs(target)
+            if isone(mu)
+                @test abs(first(faddeeva_moments(-im * z, 0)) - target) < 2e-13abs(target)
+                @test abs(faddeeva_divided_difference([-im * z]) - target) < 2e-13abs(target)
+            end
+        end
+    end
+
     @testset "independent quadrature and hypergeometric oracles" begin
         for zeta in (-9.0, 9.0, 8.5 + 0.75im, -8.5 + 0.75im)
             value = continuous_order_transition(2.0, zeta)
