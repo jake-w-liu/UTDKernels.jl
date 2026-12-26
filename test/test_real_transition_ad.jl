@@ -53,6 +53,18 @@ end
     end
 end
 
+@testset "Transition AD at the branch point" begin
+    # F starts like sqrt(x). A constant argument keeps its zero derivative.
+    for f in (F_utd, F_utd_minus_one)
+        for seed in (1.0, -1.0)
+            @test_throws "no finite derivative at x = 0" f(ForwardDiff.Dual(0.0, seed))
+        end
+        value = f(ForwardDiff.Dual(0.0, 0.0))
+        @test ForwardDiff.value(real(value)) == real(f(0.0))
+        @test iszero(ForwardDiff.partials(real(value))) && iszero(ForwardDiff.partials(imag(value)))
+    end
+end
+
 @testset "Transition AD propagates independent parameter directions and Hessians" begin
     point = [4.0, 25.0]
     reference = passive_transition_oracle(100.0)

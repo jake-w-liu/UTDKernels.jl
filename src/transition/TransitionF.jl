@@ -34,6 +34,9 @@ function _F_utd_erfcx(x::Number)
     # rule to avoid cancellation in the erfcx chain rule. Exactly
     # at x=0 both forms share the identical safe_sqrt(x) branch-point
     # derivative, so removing the surrogate does not change AD behavior there.
+    x isa Real && _primal_iszero(x) && !_scalar_exact_zero(x) && throw(DomainError(
+        x, "transition function has no finite derivative at x = 0",
+    ))
     sqrtx = safe_sqrt(x)
     z = exp(+im * π/4) * sqrtx   # argument of erfcx
     xr = _primal_value(real(x))
