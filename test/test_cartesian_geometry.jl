@@ -354,10 +354,19 @@ end
     p=F.PolygonScatterer([(-a,-a),(0.,0.),(-a,a)])
     @test firstfacet(p,(0.,-1.))
     @test !firstfacet(p,(0.,1.))
-    for pol in (:soft,:hard)
-        # One ulp of the range to a distant vertex turns its ray by 120 rad.
-        total(r)=F.polygon_total(p,(0.,-r),0.,30.,pol;modes=[:delete,:full,:delete])
+    for pol in (:soft,:hard), modes in (:full,[:delete,:full,:delete])
+        total(r)=F.polygon_total(p,(0.,-r),0.,30.,pol;modes)
         @test abs(total(nextfloat(1.))-total(1.))<64eps()
+    end
+    # At the remote vertex the ray nearly grazes the 7π/4 face. A one-ulp
+    # step in the rounded range alone would turn its phase by 120 radians.
+    for k in (10.,30.,120.), r in (prevfloat(1.),1.,nextfloat(1.))
+        s=hypot(BigFloat(a),BigFloat(a)-r)
+        c=F.wedge_coefficients(7pi/4,3pi/2,7/4,k,Float64(s))
+        target=c.Dh*ComplexF64(cis(-k*(s+a)))/sqrt(Float64(s))
+        point=(0.,-r)
+        total=F.polygon_total(p,point,0.,k,:hard;modes=[:full,:delete,:delete])
+        @test abs(total-F.polygon_go(p,point,0.,k,:hard)-target)<4eps()
     end
 
     # The ray reflected by (1,2) travels along (3,−4). Perturbing x

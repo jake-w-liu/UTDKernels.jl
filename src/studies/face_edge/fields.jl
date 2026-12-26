@@ -1237,6 +1237,24 @@ function _polygon_go(rays, point, beta_src, k, pol)
     return u
 end
 
+# A single ulp of range can wind the phase by many turns. Reducing k*s
+# exactly cannot recover digits lost in the endpoint difference or hypot.
+function _polygon_range_phase(k,s,base,point)
+    kp = float(UTDKernels._primal_value(k))
+    sp = UTDKernels._primal_value(s)
+    if kp*sp <= inv(sqrt(eps(one(sp))))
+        return UTDKernels._cis_product(-UTDKernels._signed_integer(k),s)
+    end
+    values = (k, base..., point...)
+    _, geometry_bits = _cartesian_controls(values)
+    phase_bits = UTDKernels._shadow_phase_work_precision(log(kp)+log(sp),typeof(kp*sp))
+    C = typeof(complex(zero(float(k)) + zero(s)))
+    return UTDKernels._shadow_stable_wide_value(C,max(geometry_bits,phase_bits),"polygon propagation") do
+        kw,ax,ay,bx,by = UTDKernels._faddeeva_widen_bigfloat.(values)
+        exp(-im * kw * hypot(bx-ax,by-ay))
+    end
+end
+
 """
     polygon_total(p, point, beta_src, k, pol; modes)
 
@@ -1292,7 +1310,7 @@ function polygon_total(p::PolygonScatterer, point, beta_src::Real,
                 "mode must be :full, :preserve, :preserve_reflection, or :delete"))
         end
         amp = UTDKernels._cis_product(k,d_src[1]*w.r[1]+d_src[2]*w.r[2])
-        u += ud * amp * UTDKernels._cis_product(-UTDKernels._signed_integer(k),s) / (parts*sqrt(s))
+        u += ud * amp * _polygon_range_phase(k,s,w.r,point) / (parts*sqrt(s))
     end
     return u
 end
