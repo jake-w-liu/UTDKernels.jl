@@ -41,7 +41,8 @@ Dependency precompilation cannot supply test-process observations.
 
 Receipts live under `reproduction/results/development-harness/` by default.
 `--receipts DIR` selects another shared cache. A directory lock prevents
-concurrent duplicate full tests; the harness never signals processes or removes
+concurrent duplicate full tests. The queue waits for the lock to be released,
+regardless of elapsed time. The harness never signals processes or removes
 another invocation's lock.
 
 `--reuse-only` checks completed evidence without launching missing tests or

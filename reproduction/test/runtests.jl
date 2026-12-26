@@ -150,3 +150,33 @@ end
         @test StudyReproductionPaths.implementation_digest(directory)!=before
     end
 end
+
+include(joinpath(@__DIR__,"..","development_harness.jl"))
+@testset "Release only the acquired audit lock" begin
+    lockop = CentralDevelopmentHarness.with_audit_lock
+    mktempdir() do dir
+        lockpath = joinpath(dir, "test.lock")
+        mkdir(lockpath)
+        write(joinpath(lockpath, "owner.toml"), "pid = 0\n")
+        task = @async lockop(lockpath) do
+            TOML.parsefile(joinpath(lockpath, "owner.toml"))["pid"]
+        end
+        yield()
+        @test !istaskdone(task)
+        @test TOML.parsefile(joinpath(lockpath, "owner.toml"))["pid"] == 0
+        rm(lockpath; recursive=true)
+        @test fetch(task) == getpid()
+        @test !ispath(lockpath)
+        @test_throws ErrorException lockop(() -> error("failed worker"), lockpath)
+        @test !ispath(lockpath)
+
+        # An operator may have moved the original directory out of the way.
+        # Its replacement belongs to a different invocation.
+        lockop(lockpath) do
+            mv(lockpath, joinpath(dir, "former.lock"))
+            mkdir(lockpath)
+            write(joinpath(lockpath, "owner.toml"), "pid = 0\n")
+        end
+        @test isfile(joinpath(lockpath, "owner.toml"))
+    end
+end

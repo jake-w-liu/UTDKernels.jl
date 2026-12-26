@@ -77,24 +77,31 @@ function find_test_receipt(directory,codes,owner,runtime,dependencies,rejections
     return nothing
 end
 
-function with_audit_lock(function_,path;timeout=21600)
-    mkpath(dirname(path));started=time();acquired=false
-    while !acquired
+function with_audit_lock(function_, path)
+    mkpath(dirname(path))
+    while true
         try
-            mkdir(path);acquired=true
+            mkdir(path)
+            break
         catch exception
-            exception isa InterruptException && rethrow()
-            isdir(path) || rethrow()
-            time()-started<timeout || error("audit lock remains owned by another process: $path; no process was signalled")
+            exception isa Base.IOError && exception.code == Base.UV_EEXIST || rethrow()
+            # The previous worker may have just released its lock.
+            current = lstat(path)
+            ispath(current) || continue
+            isdir(current) || rethrow()
             sleep(1)
         end
     end
+    acquired = lstat(path)
     try
         write_toml(joinpath(path,"owner.toml"),Dict("pid"=>getpid(),"started_utc"=>string(now(UTC))))
         return function_()
     finally
-        # Only this invocation's successfully acquired lock is removed.
-        rm(path;recursive=true)
+        # Never discard a replacement lock or another worker's files.
+        if samefile(acquired, lstat(path))
+            rm(joinpath(path, "owner.toml"); force=true)
+            rm(path)
+        end
     end
 end
 
