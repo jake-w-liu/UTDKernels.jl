@@ -38,4 +38,18 @@ using UTDKernels
         @test UTDKernels._kp_transition_detuning(2, terms32, wedge_n(w32)) == 0.0f0
         @test res32.regime[2] == :transition
     end
+
+    @testset "Terms keep their order at the n-face" begin
+        # The coefficients count the angles from the n-face there.
+        for alpha in (1.5π, 1.8π, 0.8π), phi in (0.4, 1.9)
+            wedge = Wedge(alpha)
+            beside = wedge_transition_args(wedge, RayAngles(phi, alpha - 1e-6), 2.0, 3.0)
+            for phip in (alpha, alpha - 1e-12)
+                res = wedge_transition_args(wedge, RayAngles(phi, phip), 2.0, 3.0)
+                @test all(abs.(res.gj .- beside.gj) .< 1e-6)
+                @test all(abs.(res.Xj .- beside.Xj) .< 3e-5)
+                @test res.regime == beside.regime
+            end
+        end
+    end
 end

@@ -40,6 +40,9 @@ function _regime_argument(k, L, g)
     end
 end
 
+# Angles counted from the n-face exchange the two terms of β⁻ and those of β⁺.
+@inline _kp_term_order(mirrored::Bool) = mirrored ? (2, 1, 4, 3) : (1, 2, 3, 4)
+
 """
     wedge_transition_args(wedge, ang, k, L; tol=nothing) -> NamedTuple
 
@@ -74,11 +77,11 @@ function wedge_transition_args(
     end
     effective_tol_primal = _primal_value(effective_tol)
     n = wedge_n(wedge)
-    phi, phip, _ = _effective_angles_for_kp(wedge, ang)
+    phi, phip, mirrored = _effective_angles_for_kp(wedge, ang)
 
     terms = kp_four_terms(phi, phip, n)
 
-    gj_vals = ntuple(4) do j
+    gj_vals = map(_kp_term_order(mirrored)) do j
         Nj = terms.Nj[j]
         bj = terms.beta[j]
         _kp_reduce_image(Nj,n) && return sin(_kp_transition_numerator(j,terms,n)/2)
