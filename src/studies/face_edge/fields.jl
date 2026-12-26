@@ -309,6 +309,7 @@ function _cylinder_controls(k, a, rho, phi, beta, pol, M)
         UTDKernels._primal_value(rho) >= UTDKernels._primal_value(a) ||
         throw(ArgumentError("require finite k>0, a>0, rho>=a, and finite angles"))
     pol in (:soft, :hard) || throw(ArgumentError("pol must be :soft or :hard"))
+    k = float(k)          # a product of two narrow integers would wrap around
     ka, kr = k * a, k * rho
     isfinite(ka) && isfinite(kr) && min(UTDKernels._primal_value(ka), UTDKernels._primal_value(kr)) > 0 ||
         throw(DomainError((ka, kr), "cylinder electrical distances exceed the active numeric range"))

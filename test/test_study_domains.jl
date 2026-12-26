@@ -195,6 +195,12 @@ end
         @test_throws ArgumentError field(2.,1.,3.,.2,.3,:soft;M=-1)
         @test_throws ArgumentError field(2.,1.,.5,.2,.3,:soft;M=20)
     end
+    # The products k*a and k*rho of narrow integers leave their type.
+    for field in (F.cylinder_total,F.cylinder_radial_derivative), pol in (:soft,:hard)
+        for T in (UInt8,Int8)
+            @test field(T(100),T(3),T(4),.2,.3,pol) ≈ field(100.,3.,4.,.2,.3,pol) rtol=1e-14
+        end
+    end
     @test S.receiver_quadrature(x -> 1e-308,-1e308,1e308;npanels=1,order=1) ≈ 2 rtol=3eps()
     @test S.receiver_quadrature(x -> 1e308,0.,1e-308;npanels=1,order=1) ≈ 1 rtol=3eps()
     @test S.receiver_quadrature(x -> 1e308,0.,nextfloat(0.);npanels=1,order=1) ≈ 1e308*nextfloat(0.) rtol=3eps()
