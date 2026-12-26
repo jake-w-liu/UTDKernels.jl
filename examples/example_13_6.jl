@@ -16,14 +16,12 @@ function xi1_monopole(theta)
 end
 
 function xi2_monopole(theta)
-    # Observation angle for edge 2 (far edge): |π/2 - θ|.
-    # The raw angle π/2 - θ crosses zero at θ = 90°, which in the
-    # half-plane model corresponds to crossing the PEC face. But the
-    # ground plane is finite — the face ends at edge 2 — so this
-    # boundary is unphysical. Using the absolute value reflects the
-    # observer across the non-existent face, giving a continuous
-    # diffraction contribution from edge 2.
-    return abs(π / 2 - theta)
+    # Observation angle for edge 2 (far edge), measured from the upper face of
+    # the ground plane through the exterior: π/2 - θ above the ground plane and
+    # 5π/2 - θ below it. The ray of edge 2 has opposite signs on the two sides
+    # of the face. Its jump at θ = 90° is the shadow boundary at edge 1, which
+    # only double diffraction would remove.
+    return theta <= π / 2 ? π / 2 - theta : 5π / 2 - theta
 end
 
 function run_example_13_6(; save_png = false)
@@ -147,7 +145,7 @@ function run_example_13_6(; save_png = false)
     end
 
     println(@sprintf("Example 13-6: max rel err=%.3e rms rel err=%.3e", err_max, err_rms))
-    return (max_rel = err_max, rms_rel = err_rms)
+    return (max_rel = err_max, rms_rel = err_rms, theta_deg = theta_deg, total = total_pkg)
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__

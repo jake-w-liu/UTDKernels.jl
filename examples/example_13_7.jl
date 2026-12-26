@@ -16,17 +16,12 @@ function xi1_curved(theta)
 end
 
 function xi2_curved(theta)
-    # Geometric observation angle for edge 2 (far edge).
-    # When xi_raw < 0, the observer has crossed the PEC face in the local
-    # half-plane model. But the ground plane is finite — the face ends at
-    # edge 2 — so this shadow boundary is fictitious. Reflecting the angle
-    # (xi → -xi) maps the observer to the lit side of the local half-plane,
-    # which is physically correct for the finite structure.
-    # This is equivalent to abs() for the symmetric case but the physical
-    # reasoning (fictitious ISB reflection) generalizes to 3D/asymmetric
-    # geometries where φ → 2nπ - φ is used instead.
-    xi_raw = π / 2 - theta
-    return xi_raw >= 0 ? xi_raw : -xi_raw
+    # Observation angle for edge 2 (far edge), measured from the upper face of
+    # the ground plane through the exterior: π/2 - θ above the ground plane and
+    # 5π/2 - θ below it. The ray of edge 2 has opposite signs on the two sides
+    # of the face. Its jump at θ = 90° is the shadow boundary at edge 1, which
+    # only double diffraction would remove.
+    return theta <= π / 2 ? π / 2 - theta : 5π / 2 - theta
 end
 
 function run_example_13_7(; save_png = false)
@@ -57,18 +52,20 @@ function run_example_13_7(; save_png = false)
         di2_pkg = halfplane_package_coeffs(xi2, 0.0, k, a).Di
         # Balanis Ex. 13-7 (Fig. 13-38/13-39 derivation):
         #   E_d1 ∝ exp(+jka sinθ)/sqrt(sinθ)
-        #   E_d2 ∝ -exp(-jka sinθ)/sqrt(-sinθ)
+        #   E_d2 ∝ -exp(-jka sinθ)*sqrt(-1/sinθ)
         # Using 1/sinθ (instead of square roots) creates incorrect edge scaling.
+        # The ray of edge 2 has crossed the caustic on the axis. For exp(+jωt)
+        # this advances its phase by 90°, hence sqrt(-1/sinθ) = +j/sqrt(sinθ).
         d_pkg = vb_edge_factor * (
-            di1_pkg * exp(im * k * a * sθ) / sqrt(complex(sθ, 0.0)) -
-            di2_pkg * exp(-im * k * a * sθ) / sqrt(complex(-sθ, 0.0))
+            di1_pkg * exp(im * k * a * sθ) / sqrt(sθ) -
+            di2_pkg * exp(-im * k * a * sθ) * sqrt(complex(-1 / sθ, 0.0))
         )
 
         di1_txt = halfplane_textbook_coeffs(xi1, 0.0, k, a).Di
         di2_txt = halfplane_textbook_coeffs(xi2, 0.0, k, a).Di
         d_txt = vb_edge_factor * (
-            di1_txt * exp(im * k * a * sθ) / sqrt(complex(sθ, 0.0)) -
-            di2_txt * exp(-im * k * a * sθ) / sqrt(complex(-sθ, 0.0))
+            di1_txt * exp(im * k * a * sθ) / sqrt(sθ) -
+            di2_txt * exp(-im * k * a * sθ) * sqrt(complex(-1 / sθ, 0.0))
         )
 
         push!(go, go_theta)
@@ -152,7 +149,7 @@ function run_example_13_7(; save_png = false)
     end
 
     println(@sprintf("Example 13-7: max rel err=%.3e rms rel err=%.3e", err_max, err_rms))
-    return (max_rel = err_max, rms_rel = err_rms)
+    return (max_rel = err_max, rms_rel = err_rms, theta_deg = theta_deg, total = total_pkg)
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__

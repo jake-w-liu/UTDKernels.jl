@@ -60,7 +60,8 @@ Notes:
 
 - Example 13-7 uses the textbook two-point curved-edge approximation in the range `10° ≤ θ ≤ 170°`.
 - For all examples, the comparison is pattern-level and uses the same phasor convention as `UTDKernels` (`exp(+iωt)`).
-- In Examples 13-4/13-6/13-7, the "Textbook Eq." curves are evaluated from standalone textbook equations (no calls to `pec_wedge_DsDh` for those traces), using explicit continuous angle branches to avoid branch-cut aliasing.
+- In Examples 13-4/13-6/13-7, the "Textbook Eq." curves are evaluated from standalone textbook equations (no calls to `pec_wedge_DsDh` for those traces), with observation angles from 0 to 2π measured from the illuminated face.
+- In Examples 13-6/13-7 the ray of the far edge changes its sign at θ = 90°. Double diffraction, which would remove this jump, is not included.
 
 ## Scalar normalization check
 
