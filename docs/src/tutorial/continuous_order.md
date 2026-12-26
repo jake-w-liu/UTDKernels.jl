@@ -42,6 +42,13 @@ F(X)=\sqrt{\pi X}\,e^{i\pi/4}
 \mathcal B_1(-e^{i\pi/4}\sqrt X).
 ```
 
+At order two the closed form is
+``1+\sqrt{\pi}\,\zeta\,w(-i\zeta)``. Its terms nearly cancel on the
+negative real axis. For ``|\zeta|>8`` the value follows from the
+asymptotic series of ``-i\sqrt{\pi}\,w'(-i\zeta)/2``, whose first
+algebraic term is ``1/(2\zeta^2)``. Near a complex zero the Gaussian
+residue cancels this tail. Both orders use higher precision there.
+
 ## Certified half-line quadrature
 
 On the first transformed interval, the substitution ``u=x^{1/\mu}`` removes

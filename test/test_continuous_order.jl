@@ -7,6 +7,7 @@ include("support/continuous_order_oracle.jl")
 const CONTINUOUS_ALLOC_COEFFICIENTS =
     ComplexF64[1.0, -0.35 + 0.2im, 0.12]
 
+@noinline _continuous_far_order_two_probe() = continuous_order_transition(2.0, -25.0)
 @noinline _continuous_general_allocation_probe() =
     continuous_order_transition(1.2, 0.4 + 0.3im)
 @noinline _continuous_endpoint_allocation_probe() =
@@ -176,6 +177,21 @@ const CONTINUOUS_ALLOC_COEFFICIENTS =
                 value, exp(zeta^2) * erfc(-zeta),
             ) < 3e-14
         end
+    end
+
+    @testset "Large order-two transitions" begin
+        # On the diagonals the residue has a phase too large to square
+        # directly. Only the right half-plane carries this residue.
+        for x in (1e9, 1e25), s in (-1,1)
+            z = complex(s * x, x)
+            expected = setprecision(BigFloat, 256) do
+                w = big(z)
+                ComplexF64(inv(2w^2) + (s > 0 ? 2sqrt(big(pi)) * w * exp(w^2) : 0))
+            end
+            @test continuous_order_transition(2., z) ≈ expected rtol=1e-14
+        end
+        _continuous_far_order_two_probe()
+        @test @allocated(_continuous_far_order_two_probe()) == 0
     end
 
     @testset "Cancellation between the Gaussian residue and the algebraic tail" begin

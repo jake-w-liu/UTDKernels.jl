@@ -1045,8 +1045,20 @@ function _continuous_order_two_transition(
     ::Type{R},
 ) where {C<:Number,R<:AbstractFloat}
     radius = hypot(_primal_value(real(coordinate)), _primal_value(imag(coordinate)))
-    value = if radius > 8 || _number_contains_ad(coordinate)
+    value = if _number_contains_ad(coordinate) || radius >= inv(sqrt(floatmin(Float64)))
         _continuous_order_two_wide(coordinate, R)
+    elseif radius > 8
+        # B₂(ζ) = -i sqrt(π) w′(-iζ)/2. The differentiated asymptotic
+        # series starts at 1/(2ζ²), avoiding the subtraction from one.
+        # Keep the full expression near a zero or a range boundary.
+        z = _faddeeva_widen_float64(coordinate)
+        slope = _faddeeva_scaled_derivative_asymptotic(-im * z, 1)
+        result = (-im * (sqrt(pi) / 2)) * slope
+        if isfinite(result) && abs(result) >= inv(16abs2(z))
+            convert(C, result)
+        else
+            _continuous_order_two_wide(coordinate, R)
+        end
     else
         scalar = zero(real(coordinate)) + _typed_pi(real(coordinate))
         product = sqrt(scalar) * coordinate * _faddeeva_w(-im * coordinate)
