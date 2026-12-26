@@ -331,7 +331,7 @@ function sommerfeld_inverse_map(y::Real, p::Real)
     _validate_finite(p, "p")
     yf, pf = promote(float(y), float(p))
     normalized = yf / sqrt(oftype(yf, 2))
-    abs(normalized) <= 1 || throw(DomainError(y,
+    abs(UTDKernels._primal_value(normalized)) <= 1 || throw(DomainError(y,
         "Sommerfeld inverse coordinate requires abs(y) <= sqrt(2)"))
     return pf + 2acos(normalized)
 end

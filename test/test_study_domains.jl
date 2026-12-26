@@ -425,6 +425,12 @@ end
         @test_throws ArgumentError N.wedge_go(zero_live,2.,.7,2,:soft)
         @test_throws ArgumentError N.wedge_go(3.,2.,.7,zero_live,:soft)
         @test_throws DomainError F.angle_factor(ForwardDiff.Dual(1.,s),0.)
+        @test_throws ArgumentError F.wedge_cartesian_detunings(2.,.7,1.5,rays[1],rays[2],(zero_live,0.),rays[4])
+        @test_throws F.BranchDomainError F.edge_residual_direct(F.BoundaryGeometry(.1,ForwardDiff.Dual(.1pi,s),30.,2.))
+        # The inverse maps have an infinite slope at their limit.
+        limit=S.sommerfeld_inverse_map(ForwardDiff.Dual(sqrt(2.),s),.3)
+        @test limit.value==.3 && ForwardDiff.partials(limit,1)==-s*Inf
+        @test_throws "numeric range" S.curved_inverse(ForwardDiff.Dual(-1.,s),.5)
         for (n,k,s) in ((zero_live,30.,2.),(1.5,zero_live,2.),(1.5,30.,zero_live))
             @test_throws ArgumentError F.incident_shadow_active(1.3,n,k,s,.1+.1im)
         end

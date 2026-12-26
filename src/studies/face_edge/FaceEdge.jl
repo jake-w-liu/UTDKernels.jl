@@ -68,7 +68,8 @@ alpha(g::BoundaryGeometry) = pi * wedge_n(g)
 phi(g::BoundaryGeometry) = (alpha(g) + g.Delta) / 2
 phip(g::BoundaryGeometry) = (alpha(g) - g.Delta) / 2
 kL(g::BoundaryGeometry) = g.k * g.L
-branch_domain_ok(g::BoundaryGeometry) = iszero(g.Delta) || g.Delta > pi * g.eps
+branch_domain_ok(g::BoundaryGeometry) = iszero(g.Delta) ||
+    UTDKernels._primal_value(g.Delta) > pi * UTDKernels._primal_value(g.eps)
 
 function require_branch(g::BoundaryGeometry)
     branch_domain_ok(g) || throw(BranchDomainError(

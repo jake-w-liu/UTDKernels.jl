@@ -299,7 +299,7 @@ function curved_inverse(y::Real, gamma::Real=_coordinate_default(y, 0.6))
             gb = UTDKernels._faddeeva_widen_bigfloat(g)
             yb = UTDKernels._faddeeva_widen_bigfloat(yf)
             db = 1 + 2gb * yb
-            db >= 0 || throw(DomainError(y,
+            UTDKernels._primal_value(db) >= 0 || throw(DomainError(y,
                 "1 + 2*gamma*y must be nonnegative"))
             2yb / (1 + sqrt(db))
         end
@@ -310,7 +310,7 @@ function curved_inverse(y::Real, gamma::Real=_coordinate_default(y, 0.6))
                 "curved inverse is outside the active numeric range"))
         return result
     end
-    discriminant >= 0 ||
+    UTDKernels._primal_value(discriminant) >= 0 ||
         throw(DomainError(y, "1 + 2*gamma*y must be nonnegative"))
     return real(_finite_result(yf / ((1 + sqrt(discriminant)) / 2),"curved inverse"))
 end

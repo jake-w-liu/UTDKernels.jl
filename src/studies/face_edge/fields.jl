@@ -841,7 +841,7 @@ end
 function _validate_wedge_cartesian(phi,phip,n,face0,facen,observer,source)
     all(isfinite,(phi,phip,n)) && 0<UTDKernels._primal_value(n)<=2 || throw(ArgumentError("wedge angles and index must be finite with 0<n<=2"))
     all(v -> length(v)==2 && all(isfinite,v),(face0,facen,observer,source)) || throw(ArgumentError("Cartesian edge directions must contain two finite components"))
-    all(v -> max(abs(v[1]),abs(v[2]))>0,(face0,facen,observer,source)) || throw(ArgumentError("Cartesian edge directions must be nonzero"))
+    all(v -> any(x -> !UTDKernels._primal_iszero(x),v),(face0,facen,observer,source)) || throw(ArgumentError("Cartesian edge directions must be nonzero"))
     return nothing
 end
 
