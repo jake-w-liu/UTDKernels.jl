@@ -12,43 +12,6 @@ Reference:
     vol. 48, no. 8, pp. 1211–1219, Aug. 2000.
 """
 
-"""
-    impedance_wedge_DsDh(iw, ang, k, L; convention=EXP_IWT)
-
-Compute soft and hard UTD diffraction coefficients for an impedance wedge
-using the Holm (2000) heuristic with a single effective distance L.
-
-# Arguments
-- `iw::ImpedanceWedge`: wedge geometry + face materials
-- `ang::RayAngles`: observation (φ) and incident (φ') azimuths
-- `k::Number`: wavenumber (real positive for lossless background)
-- `L::Number`: effective distance parameter s·s'/(s+s')
-
-# Returns
-- `(Ds, Dh)`: tuple of complex diffraction coefficients
-
-# Algorithm
-The four KP terms are computed identically to the PEC case. Terms 3–4
-(reflection shadow boundaries for faces n and o, respectively) are weighted
-by the Fresnel reflection coefficients of the corresponding face material.
-Terms 1–2 use Holm's fixed incident weights ``M_1`` and ``M_2``:
-
-    Ds = G · C · (R_TE_0 R_TE_n·c1 + c2 + R_TE_n·c3 + R_TE_0·c4)
-    Dh = G · C · (R_TM_0 R_TM_n·c1 + c2 + R_TM_n·c3 + R_TM_0·c4)
-
-For each polarization, ``M_1 = R_0 R_n`` and ``M_2 = 1`` throughout the
-wedge. The grazing factor ``G`` is ``1/2`` at exact face-grazing incidence
-and ``1`` otherwise.
-
-These weights need a source on the side of face o (φ' ≤ α/2). Otherwise
-exchange the two materials and pass α − φ and α − φ'. For φ' > π the total field
-would jump at the incident shadow boundary, where c1 has the weight ``R_0 R_n``.
-
-The face-specific Fresnel angles depend on both incident and observation
-directions, as in Holm's definition:
-  - Face o (φ=0):  θ_o = min(φ', φ)
-  - Face n (φ=α):  θ_n = min(α − φ', α − φ)
-"""
 # Holm, IEEE TAP 48(8), 2000, uses observation/source minimum angles and fixed
 # M1=R0*Rn, M2=1 weights. The source-half exchange belongs to later reciprocal
 # modifications of Holm's heuristic and is not part of the cited coefficient.
@@ -86,6 +49,43 @@ end
     return _scalar_exact_zero(phip) || _scalar_exact_zero(alpha - phip) ? one(phip) / 2 : one(phip)
 end
 
+"""
+    impedance_wedge_DsDh(iw, ang, k, L; convention=EXP_IWT)
+
+Compute soft and hard UTD diffraction coefficients for an impedance wedge
+using the Holm (2000) heuristic with a single effective distance L.
+
+# Arguments
+- `iw::ImpedanceWedge`: wedge geometry + face materials
+- `ang::RayAngles`: observation (φ) and incident (φ') azimuths
+- `k::Number`: wavenumber (real positive for lossless background)
+- `L::Number`: effective distance parameter s·s'/(s+s')
+
+# Returns
+- `(Ds, Dh)`: tuple of complex diffraction coefficients
+
+# Algorithm
+The four KP terms are computed identically to the PEC case. Terms 3–4
+(reflection shadow boundaries for faces n and o, respectively) are weighted
+by the Fresnel reflection coefficients of the corresponding face material.
+Terms 1–2 use Holm's fixed incident weights ``M_1`` and ``M_2``:
+
+    Ds = G · C · (R_TE_0 R_TE_n·c1 + c2 + R_TE_n·c3 + R_TE_0·c4)
+    Dh = G · C · (R_TM_0 R_TM_n·c1 + c2 + R_TM_n·c3 + R_TM_0·c4)
+
+For each polarization, ``M_1 = R_0 R_n`` and ``M_2 = 1`` throughout the
+wedge. The grazing factor ``G`` is ``1/2`` at exact face-grazing incidence
+and ``1`` otherwise.
+
+These weights need a source on the side of face o (φ' ≤ α/2). Otherwise
+exchange the two materials and pass α − φ and α − φ'. For φ' > π the total field
+would jump at the incident shadow boundary, where c1 has the weight ``R_0 R_n``.
+
+The face-specific Fresnel angles depend on both incident and observation
+directions, as in Holm's definition:
+  - Face o (φ=0):  θ_o = min(φ', φ)
+  - Face n (φ=α):  θ_n = min(α − φ', α − φ)
+"""
 function impedance_wedge_DsDh(
     iw::ImpedanceWedge,
     ang::RayAngles,

@@ -578,6 +578,16 @@ function canonical_pole_pair_value(zs::AbstractVector,
     return sum(coeffs_u[m + 1] * (W1[m + 1] - W2[m + 1]) / dz for m in 0:M)
 end
 
+# A regular amplitude is finite at the pole. A closure that forms 0*Inf
+# must supply its analytic removable value explicitly; a symmetric sample
+# cannot distinguish a removable zero from a genuine additional pole.
+function _pole_limit_value(a_fn,zj::Number)
+    value=a_fn(zj)
+    isfinite(real(value)) && isfinite(imag(value)) || throw(DomainError(zj,
+        "amplitude is non-finite at the pole; provide analytic pole_values"))
+    return value
+end
+
 """
     canonical_pole_extraction(zs, a_fn; pole_values=nothing,
                               coeffs=nothing, pv_tol=nothing)
@@ -597,16 +607,6 @@ of ã for the ã(0) and ã'(0) values in the divided difference.  `pv_tol`
 selects the symmetric principal-value boundary convention of
 [`moment_int_plane`](@ref).
 """
-# A regular amplitude is finite at the pole. A closure that forms 0*Inf
-# must supply its analytic removable value explicitly; a symmetric sample
-# cannot distinguish a removable zero from a genuine additional pole.
-function _pole_limit_value(a_fn,zj::Number)
-    value=a_fn(zj)
-    isfinite(real(value)) && isfinite(imag(value)) || throw(DomainError(zj,
-        "amplitude is non-finite at the pole; provide analytic pole_values"))
-    return value
-end
-
 function canonical_pole_extraction(zs::AbstractVector, a_fn;
                                    pole_values=nothing,
                                    coeffs=nothing,

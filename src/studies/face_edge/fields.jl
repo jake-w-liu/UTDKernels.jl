@@ -208,18 +208,6 @@ const INCIDENT_KLA_GUARD = 8.0
 """Absolute per-edge field tolerance for an omitted incident pair (declared)."""
 const INCIDENT_FIELD_TOL = 0.05
 
-"""
-    incident_shadow_active(delta, n, k, s, De; kla_guard, field_tol, incident_amplitude=1)
-
-Decide whether the incident pair must be retained at an actual geometry.
-`delta = phi - phip`, `n` the wedge index, `s` the observation distance
-(L = s for plane-wave illumination), and `De` the already evaluated
-incident pair `Di(phi, phip)` at the same geometry. `incident_amplitude`
-scales the physical omission without rescaling the declared field tolerance.
-Returns true when the
-incident-shadow transition is active or when omitting the pair would cost
-more than `field_tol` of unit-incident field.
-"""
 function _incident_omission_exceeds(De,s,amplitude,tolerance)
     re,impart=UTDKernels._primal_value(real(De)),UTDKernels._primal_value(imag(De))
     amp=UTDKernels._primal_value(float(amplitude))
@@ -245,6 +233,18 @@ function _incident_omission_exceeds(De,s,amplitude,tolerance)
     end
 end
 
+"""
+    incident_shadow_active(delta, n, k, s, De; kla_guard, field_tol, incident_amplitude=1)
+
+Decide whether the incident pair must be retained at an actual geometry.
+`delta = phi - phip`, `n` the wedge index, `s` the observation distance
+(L = s for plane-wave illumination), and `De` the already evaluated
+incident pair `Di(phi, phip)` at the same geometry. `incident_amplitude`
+scales the physical omission without rescaling the declared field tolerance.
+Returns true when the
+incident-shadow transition is active or when omitting the pair would cost
+more than `field_tol` of unit-incident field.
+"""
 function incident_shadow_active(delta::Real, n::Real, k::Real, s::Real,
                                 De::Number;
                                 kla_guard::Real=INCIDENT_KLA_GUARD,

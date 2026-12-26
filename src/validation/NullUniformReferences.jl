@@ -149,12 +149,6 @@ function hp_moment_asymptotic(z::Number, m::Integer; precision::Integer=384)
     end
 end
 
-"""
-    direct_moment(z, m; rtol=1e-14, atol=1e-14) -> W_m
-
-Independent real-line QuadGK of the defining moment integral. Requires
-`Im(z) > 0`.
-"""
 function _quadrature_tolerances(rtol::Real, atol::Real)
     rf = Float64(rtol)
     af = Float64(atol)
@@ -166,6 +160,12 @@ function _quadrature_tolerances(rtol::Real, atol::Real)
     return rf, af
 end
 
+"""
+    direct_moment(z, m; rtol=1e-14, atol=1e-14) -> W_m
+
+Independent real-line QuadGK of the defining moment integral. Requires
+`Im(z) > 0`.
+"""
 function direct_moment(z::Number, m::Integer; rtol=1e-14, atol=1e-14)
     m < 0 && throw(ArgumentError("m must be nonnegative"))
     zz = _as_complex(z)

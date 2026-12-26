@@ -6,6 +6,13 @@ const C = UTDKernels.CurvatureMeasure
 const N = UTDKernels.NullUniform
 const S = UTDKernels.ShadowSensitivity
 
+@testset "Public help points to the documented methods" begin
+    @test occursin("side of face o", string(@doc impedance_wedge_DsDh))
+    @test occursin("incident_shadow_active(", string(@doc F.incident_shadow_active))
+    @test occursin("direct_moment(", string(@doc N.direct_moment))
+    @test occursin("canonical_pole_extraction(", string(@doc N.canonical_pole_extraction))
+end
+
 fd(f,x;h=2e-5) = (f(x-2h)-8f(x-h)+8f(x+h)-f(x+2h))/(12h)
 
 @testset "Canonical study contracts" begin
