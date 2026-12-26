@@ -606,6 +606,24 @@ end
         @test minimum(slopes) > 1.85
     end
 
+    @testset "slopes of the intrinsic score at a flat wedge" begin
+        # The score is zero at every flat wedge and grows from there like the
+        # modulus of the first-order coplanar remainder.
+        for (delta, k, L) in ((0.0, 20.0, 1.0), (0.5pi, 20.0, 1.0), (2.9, 3.0, 0.2))
+            slope = sqrt(2pi * k) * abs(face_edge_first_order(1.0, delta, k, L))
+            score(x) = pec_wedge_intrinsic_score(
+                Wedge((1 + x[1]) * pi), x[2], x[3], x[4], x[1],
+            )
+            flat = [0.0, delta, k, L]
+            @test score(flat) == 0
+            @test ForwardDiff.gradient(score, flat) ≈ [slope, 0, 0, 0] rtol=1e-12
+            @test ForwardDiff.derivative(
+                alpha -> pec_wedge_intrinsic_score(Wedge(alpha), delta, k, L),
+                Float64(pi),
+            ) ≈ slope / pi rtol=1e-12
+        end
+    end
+
     @testset "numeric types and differentiation" begin
         epsilon32 = 0.01f0
         wedge32 = Wedge((1f0 + epsilon32) * Float32(pi))

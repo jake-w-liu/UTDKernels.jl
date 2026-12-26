@@ -661,6 +661,26 @@ function pec_wedge_face_edge(
     return _face_edge_result(_face_edge_parameters(wedge, delta, k, L, epsilon))
 end
 
+# The edge part vanishes at a flat wedge, where the modulus has a corner and its
+# chain rule returns NaN. A wedge can only open from there, so the slopes follow
+# from the component of the edge part along its direction at a small defect.
+function _face_edge_score(parameters)
+    n, epsilon, delta, eta, q, k, L, pi_hi = parameters
+    edge = _face_edge_incident(parameters...)
+    modulus = if _number_contains_ad(edge) && _primal_iszero(real(edge)) &&
+                 _primal_iszero(imag(edge))
+        defect = eps(pi_hi)
+        direction = _face_edge_incident(
+            1 + defect, defect, _primal_value(delta), pi_hi * defect,
+            _primal_value(q), _primal_value(k), _primal_value(L), pi_hi,
+        )
+        real(conj(direction / abs(direction)) * edge)
+    else
+        abs(edge)
+    end
+    return sqrt(2 * (zero(k) + pi_hi)) * sqrt(k) * modulus
+end
+
 """
     pec_wedge_intrinsic_score(wedge, delta, k, L)
     pec_wedge_intrinsic_score(wedge, delta, k, L, epsilon)
@@ -678,12 +698,7 @@ function pec_wedge_intrinsic_score(
     convention::PhasorConvention=EXP_IWT,
 )
     convention.sgn == +1 || throw(ArgumentError("only exp(+i*omega*t) is supported"))
-    parameters = _face_edge_parameters(wedge, delta, k, L)
-    n, epsilon, delta_value, eta, q, k_value, L_value, pi_hi = parameters
-    edge = _face_edge_incident(
-        n, epsilon, delta_value, eta, q, k_value, L_value, pi_hi,
-    )
-    return sqrt(2 * (zero(k_value) + pi_hi)) * sqrt(k_value) * abs(edge)
+    return _face_edge_score(_face_edge_parameters(wedge, delta, k, L))
 end
 
 function pec_wedge_intrinsic_score(
@@ -695,10 +710,5 @@ function pec_wedge_intrinsic_score(
     convention::PhasorConvention=EXP_IWT,
 )
     convention.sgn == +1 || throw(ArgumentError("only exp(+i*omega*t) is supported"))
-    parameters = _face_edge_parameters(wedge, delta, k, L, epsilon)
-    n, epsilon_value, delta_value, eta, q, k_value, L_value, pi_hi = parameters
-    edge = _face_edge_incident(
-        n, epsilon_value, delta_value, eta, q, k_value, L_value, pi_hi,
-    )
-    return sqrt(2 * (zero(k_value) + pi_hi)) * sqrt(k_value) * abs(edge)
+    return _face_edge_score(_face_edge_parameters(wedge, delta, k, L, epsilon))
 end
