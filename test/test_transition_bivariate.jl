@@ -352,15 +352,26 @@ bivariate_relerr(got, reference; floor=1e-2) =
         @test bivariate_fresnel_transition(
             0.3f0, -0.7f0, 0.4f0; order=64,
         ) isa ComplexF32
-        # The default tolerances must be attainable in the input precision.
-        for (x, y, rho) in ((0.3f0, -0.7f0, 0.4f0), (-3f0, 2f0, -0.9f0), (9f0, 1f0, 0.6f0))
+        # Binary32 phases of far boundaries cannot meet the default tolerance,
+        # so the evaluation works in binary64, also for derivatives.
+        slope(x, y, rho) = ForwardDiff.derivative(
+            r -> real(bivariate_fresnel_transition(x, y, r)), rho,
+        )
+        for (x, y, rho) in (
+            (0.3f0, -0.7f0, 0.4f0), (-3f0, 2f0, -0.9f0), (9f0, 1f0, 0.6f0),
+            (-11.8f0, 10.9f0, 0.96f0), (15.3f0, 14.5f0, -0.96f0),
+        )
             value = bivariate_fresnel_transition(x, y, rho)
             @test value isa ComplexF32
-            @test value ≈ bivariate_fresnel_transition(
+            @test value == ComplexF32(bivariate_fresnel_transition(
                 Float64(x), Float64(y), Float64(rho),
-            ) atol=4e-6
+            ))
+            @test slope(x, y, rho) isa Float32
+            @test slope(x, y, rho) == Float32(slope(Float64(x), Float64(y), Float64(rho)))
             @test sum(bivariate_mechanism_weights(x, y, rho)) ≈ 1
             @test bivariate_fresnel_transition([x], [y], rho) == [value]
+            @test bivariate_fresnel_transition([x], [y], rho; order=256) ==
+                  [bivariate_fresnel_transition(x, y, rho; order=256)]
         end
 
         for function_ in (

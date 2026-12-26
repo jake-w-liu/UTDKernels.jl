@@ -9,9 +9,13 @@ QuadGK. A caller may request the shared fixed Gauss--Legendre rule explicitly.
 
 using SpecialFunctions: erfc
 
-const BIVARIATE_DEFAULT_TOL = 2e-13
+const BIVARIATE_DEFAULT_RTOL = 2e-13
+const BIVARIATE_DEFAULT_ATOL = 2e-13
 const BIVARIATE_MAX_FIXED_ORDER = 2048
 
+# A binary32 phase of some hundred radians keeps too few digits for the
+# quadrature and for the derivatives. Lower precision therefore works in
+# binary64, and the last value is the type of the result.
 @inline function _bivariate_values(xi::Number, eta::Number, rho::Real)
     xi_real, xi_imaginary, eta_real, eta_imaginary, correlation = promote(
         float(real(xi)),
@@ -20,8 +24,11 @@ const BIVARIATE_MAX_FIXED_ORDER = 2048
         float(imag(eta)),
         float(rho),
     )
-    return complex(xi_real, xi_imaginary),
-           complex(eta_real, eta_imaginary), correlation
+    work(value) = _primal_value(real(value)) isa Union{Float16,Float32} ?
+                  _faddeeva_widen_float64(value) : value
+    return work(complex(xi_real, xi_imaginary)),
+           work(complex(eta_real, eta_imaginary)), work(correlation),
+           typeof(complex(correlation))
 end
 
 @inline function _bivariate_constants(value::Number)
@@ -46,18 +53,8 @@ end
     return rho
 end
 
-# An error estimate cannot fall below the rounding of its own precision.
-@inline function _bivariate_default_tolerance(::Type{R}) where {R<:AbstractFloat}
-    return max(R(BIVARIATE_DEFAULT_TOL), 32eps(R))
-end
-
-function _bivariate_tolerances(
-    rtol::Union{Nothing,Real}, atol::Union{Nothing,Real}, ::Type{R},
-) where {R<:AbstractFloat}
-    relative, absolute = promote(
-        float(rtol === nothing ? _bivariate_default_tolerance(R) : rtol),
-        float(atol === nothing ? _bivariate_default_tolerance(R) : atol),
-    )
+function _bivariate_tolerances(rtol::Real, atol::Real)
+    relative, absolute = promote(float(rtol), float(atol))
     relative_primal = _primal_value(relative)
     absolute_primal = _primal_value(absolute)
     (isfinite(relative_primal) && relative_primal >= zero(relative_primal)) ||
@@ -225,14 +222,14 @@ end
 
 """
     bivariate_fresnel_transition(xi, eta, rho;
-                                 order=nothing, rtol=nothing, atol=nothing)
+                                 order=nothing, rtol=2e-13, atol=2e-13)
 
 Evaluate the correlation-aware bivariate Fresnel transition. The default
 `order=nothing` uses adaptive QuadGK and accepts its value only when the
-reported error meets `max(atol, rtol*abs(integral))`. Both tolerances default
-to `2e-13` for binary64 and to 32 machine epsilons for lower precision. A
-positive integer `order` explicitly selects a fixed shared Gauss--Legendre
-rule, bounded to `1:2048`; tolerance keywords do not control that rule.
+reported error meets `max(atol, rtol*abs(integral))`. A positive integer
+`order` explicitly selects a fixed shared Gauss--Legendre rule, bounded to
+`1:2048`; tolerance keywords do not control that rule. Binary16 and binary32
+input is evaluated in binary64 and converted at the end.
 
 `xi` and `eta` must be finite and `rho` must be finite and real with
 `abs(rho)<1`. At `rho==0`, the result is exactly the product of the two
@@ -243,17 +240,16 @@ function bivariate_fresnel_transition(
     eta::Number,
     rho::Real;
     order::Union{Nothing,Integer}=nothing,
-    rtol::Union{Nothing,Real}=nothing,
-    atol::Union{Nothing,Real}=nothing,
+    rtol::Real=BIVARIATE_DEFAULT_RTOL,
+    atol::Real=BIVARIATE_DEFAULT_ATOL,
 )
-    x, y, correlation = _bivariate_values(xi, eta, rho)
+    x, y, correlation, C = _bivariate_values(xi, eta, rho)
     _validate_bivariate_coordinate(x, "xi")
     _validate_bivariate_coordinate(y, "eta")
     _validate_bivariate_correlation(correlation)
     if order === nothing
-        relative, absolute =
-            _bivariate_tolerances(rtol, atol, typeof(_primal_value(correlation)))
-        return _bivariate_adaptive(x, y, correlation, relative, absolute)
+        relative, absolute = _bivariate_tolerances(rtol, atol)
+        return convert(C, _bivariate_adaptive(x, y, correlation, relative, absolute))
     end
     fixed_order = _validate_shared_gauss_legendre_order(
         order,
@@ -261,13 +257,13 @@ function bivariate_fresnel_transition(
     )
     if _primal_iszero(correlation)
         base = _bivariate_fresnel_switch(x) * _bivariate_fresnel_switch(y)
-        return _bivariate_independent(x, y, correlation, base)
+        return convert(C, _bivariate_independent(x, y, correlation, base))
     end
     nodes, weights = _cached_gauss_legendre_rule(
         fixed_order;
         maximum_order=BIVARIATE_MAX_FIXED_ORDER,
     )
-    return _bivariate_fixed_rule(x, y, correlation, nodes, weights)
+    return convert(C, _bivariate_fixed_rule(x, y, correlation, nodes, weights))
 end
 
 function bivariate_fresnel_transition(
@@ -275,17 +271,19 @@ function bivariate_fresnel_transition(
     eta::AbstractArray,
     rho::Real;
     order::Union{Nothing,Integer}=nothing,
-    rtol::Union{Nothing,Real}=nothing,
-    atol::Union{Nothing,Real}=nothing,
+    rtol::Real=BIVARIATE_DEFAULT_RTOL,
+    atol::Real=BIVARIATE_DEFAULT_ATOL,
 )
     size(xi) == size(eta) || throw(DimensionMismatch(
         "xi and eta arrays must have the same shape",
     ))
     _validate_bivariate_correlation(rho)
     if order === nothing
-        _bivariate_tolerances(rtol, atol, Float64)
+        relative, absolute = _bivariate_tolerances(rtol, atol)
         return map(xi, eta) do x, y
-            bivariate_fresnel_transition(x, y, rho; rtol, atol)
+            bivariate_fresnel_transition(
+                x, y, rho; rtol=relative, atol=absolute,
+            )
         end
     end
     fixed_order = _validate_shared_gauss_legendre_order(
@@ -294,9 +292,9 @@ function bivariate_fresnel_transition(
     )
     if _primal_iszero(rho)
         return map(xi, eta) do xi_value, eta_value
-            x, y, correlation = _bivariate_values(xi_value, eta_value, rho)
+            x, y, correlation, C = _bivariate_values(xi_value, eta_value, rho)
             base = _bivariate_fresnel_switch(x) * _bivariate_fresnel_switch(y)
-            _bivariate_independent(x, y, correlation, base)
+            convert(C, _bivariate_independent(x, y, correlation, base))
         end
     end
     nodes, weights = _cached_gauss_legendre_rule(
@@ -304,10 +302,10 @@ function bivariate_fresnel_transition(
         maximum_order=BIVARIATE_MAX_FIXED_ORDER,
     )
     return map(xi, eta) do xi_value, eta_value
-        x, y, correlation = _bivariate_values(xi_value, eta_value, rho)
+        x, y, correlation, C = _bivariate_values(xi_value, eta_value, rho)
         _validate_bivariate_coordinate(x, "xi")
         _validate_bivariate_coordinate(y, "eta")
-        _bivariate_fixed_rule(x, y, correlation, nodes, weights)
+        convert(C, _bivariate_fixed_rule(x, y, correlation, nodes, weights))
     end
 end
 
@@ -323,8 +321,8 @@ function bivariate_mechanism_weights(
     eta::Number,
     rho::Real;
     order::Union{Nothing,Integer}=nothing,
-    rtol::Union{Nothing,Real}=nothing,
-    atol::Union{Nothing,Real}=nothing,
+    rtol::Real=BIVARIATE_DEFAULT_RTOL,
+    atol::Real=BIVARIATE_DEFAULT_ATOL,
 )
     first = _bivariate_fresnel_switch(xi)
     second = _bivariate_fresnel_switch(eta)

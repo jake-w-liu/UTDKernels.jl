@@ -40,8 +40,8 @@ without quadrature. Its derivative with respect to correlation is
 
 The default uses QuadGK. Its estimate must satisfy
 `max(atol, rtol*abs(correction))`; otherwise the call raises `DomainError`.
-Both tolerances default to `2e-13` for binary64 coordinates and to 32 machine
-epsilons for lower precision.
+The defaults are `rtol=2e-13` and `atol=2e-13`. Binary16 and binary32
+coordinates are evaluated in binary64 and converted at the end.
 
 An explicit positive `order` selects a fixed Gauss--Legendre rule. Orders are
 bounded to `1:2048`. The shared cache is locked during lookup and first
