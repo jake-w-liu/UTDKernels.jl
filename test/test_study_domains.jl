@@ -269,6 +269,11 @@ end
 @testset "Principal promoted scalar contracts" begin
     @test F.wedge_coefficients(.2f0,.3f0,1.2f0,3f0,1f0).De isa ComplexF32
     @test F.wedge_coefficients(.2f0,.3f0,1.2f0,3.,1f0).De isa ComplexF64
+    for (part,delta) in ((F.face_transition,1.1f0),(F.edge_residual_symmetric,0f0),(F.edge_residual_direct,0f0)),ep in (.01f0,.1f0,.7f0)
+        single,double=(F.BoundaryGeometry(T(ep),T(delta),T(4),T(3)) for T in (Float32,Float64))
+        @test part(single) isa ComplexF32
+        @test part(single)≈part(double) rtol=2f-6
+    end
     @test eltype(N.wedge_canonical_model(50f0,2.7f0,.2f0,2f0,:hard;ncoef=4).coefficients)==ComplexF32
     @test N.wedge_diffracted_model(50f0,2.7f0,.2f0,2f0,:hard;ncoef=4) isa ComplexF32
     @test N.wedge_diffracted_model(50f0,2.7,.2f0,2f0,:hard;ncoef=4) isa ComplexF64

@@ -87,11 +87,11 @@ end
 # ---------------------------------------------------------------- production adapters
 
 face_transition(g::BoundaryGeometry) =
-    pec_wedge_face_edge(_central_wedge(g), 0.0, g.k, g.L, g.eps).face
+    pec_wedge_face_edge(_central_wedge(g), zero(g.Delta), g.k, g.L, g.eps).face
 
 function edge_residual_symmetric(g::BoundaryGeometry)
     iszero(g.Delta) || throw(ArgumentError("symmetric formula requires Delta = 0"))
-    return pec_wedge_face_edge(_central_wedge(g), 0.0, g.k, g.L, g.eps).edge
+    return pec_wedge_face_edge(_central_wedge(g), g.Delta, g.k, g.L, g.eps).edge
 end
 
 edge_residual_compensated(g::BoundaryGeometry) = _central_split(g).edge
