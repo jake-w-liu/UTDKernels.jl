@@ -1002,6 +1002,27 @@ function _continuous_exact_order_two_scaled_real_wide(
     ))
 end
 
+# 2*integral(u*exp(-u^2-2z*u), u=0..Inf) for real(z) >= 0. It equals
+# integral(exp(-t^2)/(z+im*t)^2, t=-Inf..Inf)/(2sqrt(pi)). The trapezoidal rule
+# with step h misses it by the residue of the pole t = im*z and by a rest of
+# order exp(-(pi/h)^2). The nodes move by half a step if the pole lies near one.
+function _continuous_order_two_tail(z::ComplexF64)
+    h = 0.5
+    pole = im * z
+    shift = abs(rem(real(pole) / h, 1.0, RoundNearest)) < 0.25 ? 0.5 : 0.0
+    total = zero(z)
+    for index in -13:13
+        t = (index + shift) * h
+        total += exp(-t * t) / (z + im * t)^2
+    end
+    total *= h / (2sqrt(pi))
+    real(z) < pi / h || return total
+    wave = cis(-2pi * (pole / h - shift))
+    factor = inv(1 - wave)
+    return total + im * sqrt(pi) * exp(z * z) * factor *
+                   (2pole + 2pi * im / h * wave * factor)
+end
+
 function _continuous_order_two_transition(
     coordinate::C,
     ::Type{R},
@@ -1024,8 +1045,18 @@ function _continuous_order_two_transition(
         end
     else
         scalar = zero(real(coordinate)) + _typed_pi(real(coordinate))
-        one(coordinate) + sqrt(scalar) * coordinate *
-        _faddeeva_w(-im * coordinate)
+        product = sqrt(scalar) * coordinate * _faddeeva_w(-im * coordinate)
+        direct = one(coordinate) + product
+        if abs(direct) >= abs(product) / 8
+            direct
+        else
+            # Left of the imaginary axis and beside it the two terms cancel
+            # down to about 1/(2zeta^2).
+            wide = _faddeeva_widen_float64(coordinate)
+            right = real(wide) > 0
+            tail = _continuous_order_two_tail(right ? wide : -wide)
+            convert(C, right ? tail + 2sqrt(pi) * wide * exp(wide * wide) : tail)
+        end
     end
     _number_isfinite(value) || throw(DomainError(
         value,

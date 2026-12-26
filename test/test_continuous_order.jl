@@ -230,6 +230,21 @@ const CONTINUOUS_ALLOC_COEFFICIENTS =
             ) ≈ slope rtol=1e-15
         end
 
+        # Up to |zeta| = 8 the two terms of the closed form lose 2|zeta|^2.
+        for zeta in (
+            -5.5 + 0im, -0.75 - 5.68im, -2.69 + 5.9im, 0.02 - 7.25im,
+            0.61 + 3.88im, -2.0 + 0.1im, 3.0 + 1.0im,
+        )
+            value = exp(big(zeta)^2) *
+                    first(scaled_continuous_order_series(2.0, zeta))
+            @test abs(continuous_order_transition(2.0, zeta) - value) <=
+                  2e-13abs(value)
+            value32 = exp(big(ComplexF32(zeta))^2) *
+                      first(scaled_continuous_order_series(2.0, ComplexF32(zeta)))
+            @test abs(continuous_order_transition(2.0f0, ComplexF32(zeta)) - value32) <=
+                  128eps(Float32) * abs(value32)
+        end
+
         fixtures = (
             (0.35, -3.0 + 0im, 0.5083383409571955 + 0im),
             (0.5, -0.8 + 0im, 0.6644128887116558 + 0im),
