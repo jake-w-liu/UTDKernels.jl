@@ -169,7 +169,7 @@ end
 function direct_moment(z::Number, m::Integer; rtol=1e-14, atol=1e-14)
     m < 0 && throw(ArgumentError("m must be nonnegative"))
     zz = _as_complex(z)
-    imag(zz) <= 0 && throw(ArgumentError("Im(z) must be positive"))
+    UTDKernels._primal_value(imag(zz)) <= 0 && throw(ArgumentError("Im(z) must be positive"))
     rf, af = _quadrature_tolerances(rtol, atol)
     f = t -> (t^m) * exp(-t * t) / (zz - t)
     val, err = quadgk(f, -Inf, 0.0, Inf; rtol=rf, atol=π * af)
@@ -189,7 +189,7 @@ BigFloat real-line quadrature of the defining integral (mpmath analog).
 function hp_direct_moment(z::Number, m::Integer; precision::Integer=256,
                          rtol=1e-20, atol=1e-20)
     m < 0 && throw(ArgumentError("m must be nonnegative"))
-    imag(complex(z)) <= 0 && throw(ArgumentError("Im(z) must be positive"))
+    UTDKernels._primal_value(imag(complex(z))) <= 0 && throw(ArgumentError("Im(z) must be positive"))
     precision >= 128 || throw(ArgumentError("precision must be at least 128 bits"))
     isfinite(rtol) && rtol >= 0 ||
         throw(ArgumentError("rtol must be finite and nonnegative"))

@@ -38,7 +38,7 @@ function canonical_quadrature(
 )
     k_value = _positive_real(k, "k")
     z_value = _as_complex(z)
-    imag(z_value) > 0 || throw(ArgumentError(
+    UTDKernels._primal_value(imag(z_value)) > 0 || throw(ArgumentError(
         "quadrature reference requires Im(z)>0",
     ))
     nodes, weights = cached_hermite_rule(n)

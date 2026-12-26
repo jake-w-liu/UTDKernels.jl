@@ -432,6 +432,11 @@ end
         @test_throws DomainError F.angle_factor(ForwardDiff.Dual(1.,s),0.)
         @test_throws ArgumentError F.wedge_cartesian_detunings(2.,.7,1.5,rays[1],rays[2],(zero_live,0.),rays[4])
         @test_throws F.BranchDomainError F.edge_residual_direct(F.BoundaryGeometry(.1,ForwardDiff.Dual(.1pi,s),30.,2.))
+        # The references raise an error, too, and never return NaN.
+        @test_throws ArgumentError F.coefficient_four_term(F.BoundaryGeometry(zero_live,.3,30.,2.),:soft)
+        for reference in (z->N.canonical_quadrature(4.,z,one),z->N.direct_moment(z,0),z->N.hp_direct_moment(z,0))
+            @test_throws ArgumentError reference(complex(1.,zero_live))
+        end
         # The inverse maps have an infinite slope at their limit.
         limit=S.sommerfeld_inverse_map(ForwardDiff.Dual(sqrt(2.),s),.3)
         @test limit.value==.3 && ForwardDiff.partials(limit,1)==-s*Inf

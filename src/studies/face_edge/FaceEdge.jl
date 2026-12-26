@@ -155,7 +155,9 @@ end
 function coefficient_four_term(g::BoundaryGeometry, polarization::Symbol)
     polarization === :soft || polarization === :hard ||
         throw(ArgumentError("polarization must be :soft or :hard"))
-    if iszero(g.eps)
+    if UTDKernels._primal_iszero(g.eps)
+        iszero(g.eps) || throw(ArgumentError(
+            "the four-term reference has no derivative in eps at eps = 0"))
         return polarization === :soft ? complex(-sqrt(g.L)) : complex(sqrt(g.L))
     end
     n = wedge_n(g)
