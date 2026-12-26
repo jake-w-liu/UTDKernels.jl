@@ -509,6 +509,11 @@ function _ray_segment_wide(point,dirv,a,b)
     return (;t=real(result),tau=imag(result),flags...)
 end
 
+@inline function _nearer_vector(a,b)
+    largest(v)=max(abs(UTDKernels._primal_value(v[1])),abs(UTDKernels._primal_value(v[2])))
+    return largest(b)<largest(a) ? b : a
+end
+
 """
     ray_segment_intersection(point,direction,a,b)
 
@@ -540,7 +545,9 @@ function ray_segment_intersection(point, dirv, a, b)
     det=_cross2(dirv,e)
     iszero(UTDKernels._primal_value(det)) && return nothing
     numerator_a=_cross2(r,dirv)
-    numerator_t=_cross2(r,e)
+    # Both endpoints lie at the same distance from the line of the segment. The
+    # difference between the point and a remote endpoint would round it away.
+    numerator_t=_cross2(_nearer_vector(r,rb),e)
     # Classify endpoints before normalizing: independently rounded divisions
     # can reverse an exactly represented near-tangent determinant's sign.
     side_a=orientation2(rraw,dirv)

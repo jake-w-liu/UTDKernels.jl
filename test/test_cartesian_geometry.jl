@@ -17,6 +17,18 @@ const F=UTDKernels.FaceEdge
     end
     hit=F.ray_segment_intersection((-1e308,0.),(2.,0.),(1e308,-1.),(1e308,1.))
     @test hit.inside && hit.forward && hit.t==1e308 && hit.tau==.5
+    # A long segment with the point close to one end: the digits of t must not
+    # depend on the endpoint that is given first.
+    point,direction,near=(1e-3,2e-3),(.3,-1.),(0.,0.)
+    for len in (1e2,1e6,1e10), far in ((len,.3len),(-.2len,len))
+        p,d,f=(Rational{BigInt}.(v) for v in (point,direction,far))
+        t=Float64((p[2]*f[1]-p[1]*f[2])/(d[1]*f[2]-d[2]*f[1]))
+        for ends in ((near,far),(far,near))
+            hit=F.ray_segment_intersection(point,direction,ends...)
+            @test hit.t≈t rtol=8eps()
+            @test hit.forward==(t>0)
+        end
+    end
     for h in (-1e-10,0.,1e-10),source_scale in (1e-200,1.,1e200),observer_scale in (1e-200,1.,1e200)
         n=1.2;phip=.4;phi=pi-phip+h
         source=source_scale.*(cos(phip),sin(phip))
