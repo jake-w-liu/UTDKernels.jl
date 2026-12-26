@@ -88,3 +88,32 @@ end
         @test actual_hard ≈ expected_hard rtol=2e-11 atol=2e-13
     end
 end
+
+@testset "Both waves keep one side of a boundary that runs along a face" begin
+    # A wave runs along the n-face and the receiver lies on this face. The soft
+    # field vanishes there on either side of the common boundary, and the
+    # coefficients stay the same if the rays change places.
+    for T in (Float64,Float32), alpha in T.((1.2pi,5pi/4,4pi/3,1.5pi,1.71pi)), units in -3:3
+        phip=alpha-T(pi)
+        for _ in 1:abs(units)
+            phip=units>0 ? nextfloat(phip) : prevfloat(phip)
+        end
+        wedge,n,k,L=Wedge(alpha),alpha/T(pi),T(5),T(0.8)
+        soft,hard=wedge_DsDh(wedge,RayAngles(alpha,phip),k,L)
+        exchanged=wedge_DsDh(wedge,RayAngles(phip,alpha),k,L)
+        @test abs(soft)<100eps(T)
+        @test abs(exchanged[1])<100eps(T)
+        @test hard ≈ exchanged[2] rtol=100eps(T)
+        @test abs(UTDKernels.FaceEdge.wedge_coefficients(alpha,phip,n,k,L).Ds)<100eps(T)
+        for rays in ((alpha,phip),(phip,alpha))
+            optics=UTDKernels.FaceEdge.wedge_go_terms(rays...,n,k,T(3),:soft)
+            @test abs(sum(optics))<200eps(T)
+            @test abs(UTDKernels.NullUniform.wedge_go(T(15),rays...,n,:soft))<2000eps(T)
+        end
+        # The same at the o-face, whose azimuth can round below zero.
+        for phi in (zero(T),-eps(T)), half_weight in (false,true)
+            @test abs(UTDKernels.NullUniform.wedge_go(T(15),phi,phip-alpha+T(2pi),n,:soft;
+                half_weight))<2000eps(T)
+        end
+    end
+end

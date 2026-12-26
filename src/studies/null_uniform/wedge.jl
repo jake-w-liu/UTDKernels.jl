@@ -225,11 +225,17 @@ function _wedge_go(Krho, phi, phi_i, N, polarization, half_weight, pv_tol)
         phase = x+a <= 2t ? p+i : p+i-2n*UTDKernels._typed_pi(n)
         u += sign * weight(reflected) * cis(k * cos(phase))
     else
-        if -slack(phi_i) <= a < t
-            u += sign * weight(reflected) * cis(k * cos(p+i))
+        # A ray on a face meets the boundary of the wave reflected there
+        # together with that of the incident wave. Rounding must not separate
+        # the two.
+        on_o = abs(min(x,a)) <= slack(phi)
+        on_n = abs(h*t-max(x,a)) <= slack(phi)
+        if on_o || 0 <= a < t
+            u += sign * weight(on_o ? direct : reflected) * cis(k * cos(p+i))
         end
-        if a > (h-1)*t
-            u += sign * weight(x-((2h-1)*t-a)) * cis(k * cos(p+i-2n*UTDKernels._typed_pi(n)))
+        if on_n || a > (h-1)*t
+            inside = on_n ? direct : x-((2h-1)*t-a)
+            u += sign * weight(inside) * cis(k * cos(p+i-2n*UTDKernels._typed_pi(n)))
         end
     end
     return u

@@ -105,7 +105,8 @@ end
     N = terms.Nj[j]
     if !(dp isa Union{Float32,Float64}) || _kp_reduce_image(N, n) ||
        !(sqrt(eps(typeof(dp))) < abs(dp) <= 0.25)
-        return d
+        return j == 3 && N == 1 && abs(dp) <= 0.25 ?
+               _kp_face_detuning(d, terms, n, phi, phip) : d
     end
     x, y = Float64(_primal_value(phi)), Float64(_primal_value(phip))
     j <= 2 && (y = -y)
@@ -113,6 +114,18 @@ end
     v = b - x
     tail = (x - (b - v)) + (y - v)
     return _kp_low_detuning(terms.beta[j], _kp_term_sign_pm(j), N, n, b, tail)
+end
+
+# For a ray on the n-face the incident boundary and the boundary of that face
+# lie at the same azimuth of the other ray. Rounding of φ − φ′ and φ + φ′ must
+# not place this azimuth on different sides of the two.
+@inline function _kp_face_detuning(d, terms, n, phi, phip)
+    x, y = float(_primal_value(phi)), float(_primal_value(phip))
+    abs(_primal_value(n) * π - max(x, y)) <= 2eps(max(x, y)) || return d
+    incident = x > y ? 2 : 1
+    terms.Nj[incident] == 0 || return d
+    side = _kp_transition_detuning(incident, terms, n)
+    return d + (_primal_value(side) - _primal_value(d))
 end
 
 @inline function _kp_low_detuning(beta, s, N, n, b, tail)
