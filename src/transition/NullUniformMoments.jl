@@ -274,13 +274,21 @@ function _null_big_asymptotic(z::Complex{BigFloat}; max_terms::Int=256)
     return best
 end
 
+# Guard bits of exp(-z^2)*(1 - erf(-im*z)). The terms of the erf series reach
+# exp(|z|^2). Near the positive imaginary axis the difference itself is as small
+# as exp(x^2 - y^2). Each of them costs its logarithm.
+function _null_faddeeva_guard_bits(x::BigFloat, y::BigFloat)
+    loss = x * x + y * y
+    y > abs(x) && (loss += (y - x) * (y + x))
+    return ceil(Int, loss / log(BigFloat(2))) + 64
+end
+
 function _null_big_faddeeva(z::Complex{BigFloat}, target_precision::Int)
     threshold = BigFloat(target_precision + 32) * log(BigFloat(2))
     if abs2(z) >= threshold
         return _null_big_asymptotic(z)
     end
-    guard_bits = ceil(Int, abs2(z) / log(BigFloat(2))) + 64
-    work_precision = target_precision + guard_bits
+    work_precision = target_precision + _null_faddeeva_guard_bits(real(z), imag(z))
     value = setprecision(BigFloat, work_precision) do
         local_z = complex(
             BigFloat(real(z); precision=work_precision),
@@ -600,7 +608,9 @@ function _null_wide_faddeeva(value_z::Number)
     threshold = BigFloat(target_precision + 32) * log(BigFloat(2))
     radius_squared >= threshold &&
         return _null_wide_asymptotic_moment(wide_z, 0)
-    guard_bits = ceil(Int, radius_squared / log(BigFloat(2))) + 64
+    guard_bits = _null_faddeeva_guard_bits(
+        BigFloat(_primal_value(real(wide_z))), BigFloat(_primal_value(imag(wide_z))),
+    )
     return setprecision(BigFloat, target_precision + guard_bits) do
         local_z = _faddeeva_widen_bigfloat(value_z)
         # On either axis the Gaussian is real, but a transverse seed

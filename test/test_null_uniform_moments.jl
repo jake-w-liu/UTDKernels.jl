@@ -1,4 +1,5 @@
 using ForwardDiff
+using SpecialFunctions: erfcx
 
 include("support/null_uniform_moments_oracle.jl")
 
@@ -176,6 +177,23 @@ const NULL_ALLOC_BASE = ComplexF64[1.0, 0.2, -0.05]
             reference = ComplexF32(_null_oracle_moment(z, order; precision=768))
             @test isfinite(value)
             @test _null_relative_error(value, reference; floor=1f-30) < 3f-6
+        end
+
+        # On the positive imaginary axis W_0 = erfcx(y), and the moments follow
+        # from their recurrence. A strict tolerance requests the recovery.
+        for y in (10.0, 10.5, 10.75)
+            reference = setprecision(BigFloat, 512) do
+                moments = [complex(erfcx(big(y)))]
+                for order in 0:15
+                    push!(moments, im * big(y) * moments[end] -
+                        im * _null_oracle_gaussian_moment(order, BigFloat) / big(pi))
+                end
+                ComplexF64.(moments)
+            end
+            @test faddeeva_moments(im * y, 16; rtol=1e-15) ≈ reference rtol=1e-15
+            @test _null_relative_error(
+                faddeeva_moments(im * y, 16; rtol=1e-15)[5], reference[5],
+            ) < 1e-15
         end
 
         # A vanishing lower-half-plane exponential must be handled before the

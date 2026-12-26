@@ -214,6 +214,22 @@ const CONTINUOUS_ALLOC_COEFFICIENTS =
         end
         @test exact_order_two_second == exact_order_two_second_reference
 
+        # Left of zero the scaled error function is as small as exp(-zeta^2)
+        # against the terms of its series. Up to the asymptotic range near
+        # zeta = -14 the workspace has to cover both.
+        for zeta in (-13.6, -13.8, -13.95, -14.0)
+            value, slope = setprecision(BigFloat, 512) do
+                z = big(zeta)
+                root = sqrt(big(pi))
+                Float64(1 + root * z * erfcx(-z)),
+                Float64(root * erfcx(-z) * (1 + 2z^2) + 2z)
+            end
+            @test real(continuous_order_transition(2.0, zeta)) ≈ value rtol=1e-15
+            @test ForwardDiff.derivative(
+                t -> real(continuous_order_transition(2.0, t)), zeta,
+            ) ≈ slope rtol=1e-15
+        end
+
         fixtures = (
             (0.35, -3.0 + 0im, 0.5083383409571955 + 0im),
             (0.5, -0.8 + 0im, 0.6644128887116558 + 0im),
