@@ -212,6 +212,35 @@ end
     @test_throws ArgumentError UTDKernels._study_unit_direction2((0.,0.),(0.,0.))
     @test N.fitted_log_slope([big"1e1000",big"1e2000"],[big"1e3000",big"1e6000"]) ≈ 3 rtol=2eps()
 end
+
+@testset "Plane-wave cylinder series at exceptional scales" begin
+    for field in (F.cylinder_scattered, F.cylinder_total, F.cylinder_radial_derivative),
+        pol in (:soft, :hard)
+        # The azimuth difference is 200 radians, outside signed Int8.
+        @test field(2, 1, 2, Int8(120), Int8(-80), pol) ≈
+              field(2., 1., 2., 200., 0., pol) rtol=1e-13
+        # SpecialFunctions needs wider Hankel arguments.
+        @test field(Float16(2), Float16(1), Float16(2), Float16(.25), Float16(.5), pol) ≈
+              field(2., 1., 2., .25, .5, pol) rtol=1e-14
+        # A huge bearing must not absorb the second one.
+        x = typemax(Int)
+        reduced = Float64(rem2pi(BigFloat(x) + 1, RoundNearest))
+        @test field(2., 1., 2., x, -1, pol) ≈
+              field(2., 1., 2., reduced, 0., pol) rtol=1e-13
+    end
+    # The individual Hankel terms overflow for large m, while the sum
+    # still obeys the perfect conductor conditions at the surface.
+    for k in (1e-14, 1e-30, 1e-200)
+        @test abs(F.cylinder_total(k, 1., 1., .6, .3, :soft)) < 1e-13
+        @test abs(F.cylinder_radial_derivative(k, 1., 1., .6, .3, :hard)) / k < 1e-13
+    end
+    for k in (1e-14, 2.), pol in (:soft, :hard), part in (real,imag)
+        radial = F.cylinder_radial_derivative(k, 1., 1.5, .6, .3, pol)
+        by_ad = ForwardDiff.derivative(r -> part(F.cylinder_total(k, 1., r, .6, .3, pol)), 1.5)
+        @test by_ad ≈ part(radial) rtol=2e-12 atol=1e-20
+    end
+end
+
 @testset "Half-plane scale-independent pole families" begin
     base=N.wedge_canonical_model(1.,2.7,pi/18,2.,:hard;ncoef=4)
     for k in (1e-308,1e308)

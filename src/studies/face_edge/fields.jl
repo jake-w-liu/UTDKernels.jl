@@ -8,7 +8,7 @@
 # cylindrical factor is exp(-i k r)/sqrt(r), and the distance parameter
 # equals the physical observation distance, L = s.
 
-using SpecialFunctions: besselj, hankelh2
+using SpecialFunctions: besselj, bessely, hankelh2, loggamma
 
 """Unit-vector convenience: direction angle -> (cos, sin)."""
 @inline _dir(theta::Real) = (cos(theta), sin(theta))
@@ -309,7 +309,9 @@ function _cylinder_controls(k, a, rho, phi, beta, pol, M)
         UTDKernels._primal_value(rho) >= UTDKernels._primal_value(a) ||
         throw(ArgumentError("require finite k>0, a>0, rho>=a, and finite angles"))
     pol in (:soft, :hard) || throw(ArgumentError("pol must be :soft or :hard"))
-    k = float(k)          # a product of two narrow integers would wrap around
+    # The Hankel backend has no binary16 path. Widen before multiplication
+    # to avoid both that recursion and overflow of narrow integer products.
+    k = first(promote(float(k), 0.0))
     ka, kr = k * a, k * rho
     isfinite(ka) && isfinite(kr) && min(UTDKernels._primal_value(ka), UTDKernels._primal_value(kr)) > 0 ||
         throw(DomainError((ka, kr), "cylinder electrical distances exceed the active numeric range"))
@@ -319,8 +321,58 @@ function _cylinder_controls(k, a, rho, phi, beta, pol, M)
             throw(ArgumentError("cylinder series order exceeds the active integer range"))
         M = ceil(Int, estimate)
     end
-    0 <= M <= typemax(Int) || throw(ArgumentError("M must be a nonnegative representable Int"))
-    return ka, kr, Int(M)
+    0 <= M < typemax(Int) || throw(ArgumentError("M and M+1 must be nonnegative representable Ints"))
+    return k, ka, kr, Int(M)
+end
+
+# Reduce bearings separately so a large azimuth cannot swallow the smaller
+# one. An integer outside the exact binary64 range must be reduced first.
+@inline _cylinder_bearing(x::Real) =
+    UTDKernels._study_reduced_angle(first(promote(float(x), 0.0)))
+function _cylinder_bearing(x::Integer)
+    -maxintfloat() <= x <= maxintfloat() && return _cylinder_bearing(Float64(x))
+    return setprecision(BigFloat, ndigits(x, base=2) + 128) do
+        Float64(rem2pi(BigFloat(x), RoundNearest))
+    end
+end
+
+@inline function _cylinder_hankel(m, x)
+    UTDKernels._primal_value(x) isa BigFloat &&
+        return complex(besselj(m, x), -bessely(m, x))
+    return hankelh2(m, x)
+end
+
+function _cylinder_sum(k, ka, kr, angle, pol, M, radial)
+    total = zero(complex(ka + kr + angle))
+    for m in 0:M
+        cm = if pol === :soft
+            besselj(m, ka) / _cylinder_hankel(m, ka)
+        else
+            (besselj(m - 1, ka) - besselj(m + 1, ka)) /
+            (_cylinder_hankel(m - 1, ka) - _cylinder_hankel(m + 1, ka))
+        end
+        h = radial ? k * (_cylinder_hankel(m - 1, kr) - _cylinder_hankel(m + 1, kr)) / 2 :
+                     _cylinder_hankel(m, kr)
+        total += (m == 0 ? 1 : 2) * im^m * cm * h * cos(m * angle)
+    end
+    return -total
+end
+
+function _cylinder_wave(k, ka, kr, angle, pol, M, radial)
+    x = UTDKernels._primal_value(ka)
+    # For large orders and small x, J_m(x) scales as (x/2)^m / m!,
+    # while H_m grows inversely. Their ratio can underflow long before
+    # multiplying by the outgoing Hankel factor recovers a finite field.
+    m = float(M) + 1
+    if !(x isa BigFloat) && m > x &&
+       loggamma(m + 1) + m * (log(2) - log(x)) > log(floatmax(typeof(x))) / 2
+        return setprecision(BigFloat, 256) do
+            args = UTDKernels._curvature_widen_bigfloat.((k, ka, kr, angle))
+            T = typeof(complex(ka + kr + angle))
+            convert(T, _cylinder_sum(args..., pol, M, radial))
+        end
+    end
+    return _cylinder_sum(k, ka, kr, angle, pol, M, radial)
 end
 
 """
@@ -329,36 +381,26 @@ end
 Exact eigenfunction series for a PEC circular cylinder of radius `a`
 under plane-wave illumination arriving from bearing `beta`, evaluated at
 (rho, phi), for `pol = :soft` (Dirichlet) or `:hard` (Neumann).
-`M` defaults to a converged truncation `ka + 10 ka^(1/3) + 20`.
+`M` defaults to `ceil(ka + 10 ka^(1/3) + 20)`. The series uses at least
+binary64 arithmetic. For small electrical radii, large-order Hankel
+factors and their coefficient ratios are formed in a wider exponent range.
 """
 function cylinder_scattered(k::Real, a::Real, rho::Real, phi::Real,
                             beta::Real, pol::Symbol;
                             M::Union{Nothing,Integer}=nothing)
-    ka, kr, M = _cylinder_controls(k, a, rho, phi, beta, pol, M)
-    phi, beta = UTDKernels._signed_integer(phi), UTDKernels._signed_integer(beta)
-    total = zero(complex(k + a + rho + phi + beta))
-    for m in 0:M
-        cm = if pol === :soft
-            besselj(m, ka) / hankelh2(m, ka)
-        elseif pol === :hard
-            (besselj(m - 1, ka) - besselj(m + 1, ka)) /
-            (hankelh2(m - 1, ka) - hankelh2(m + 1, ka))
-        else
-            throw(ArgumentError("pol must be :soft or :hard"))
-        end
-        total += (m == 0 ? 1 : 2) * (im)^m * cm * hankelh2(m, kr) *
-                 cos(m * (phi - beta))
-    end
+    k, ka, kr, M = _cylinder_controls(k, a, rho, phi, beta, pol, M)
+    angle = _cylinder_bearing(phi) - _cylinder_bearing(beta)
+    total = _cylinder_wave(k, ka, kr, angle, pol, M, false)
     UTDKernels._number_isfinite(total) || throw(DomainError(total,"cylinder field exceeds the active numeric range"))
-    return -total
+    return total
 end
 
 """Incident plane wave exp(i k d_src . x) plus the cylinder series."""
 function cylinder_total(k::Real, a::Real, rho::Real, phi::Real,
                         beta::Real, pol::Symbol; kwargs...)
-    phi, beta = UTDKernels._signed_integer(phi), UTDKernels._signed_integer(beta)
     scattered = cylinder_scattered(k, a, rho, phi, beta, pol; kwargs...)
-    ui = UTDKernels._cis_product(k,rho,cos(phi-beta))
+    angle = _cylinder_bearing(phi) - _cylinder_bearing(beta)
+    ui = UTDKernels._cis_product(first(promote(float(k), 0.0)), rho, cos(angle))
     return ui + scattered
 end
 
@@ -371,23 +413,10 @@ Neumann boundary condition d(u_i + u_s)/d rho = 0 at rho = a analytically.
 function cylinder_radial_derivative(k::Real, a::Real, rho::Real,
                                     phi::Real, beta::Real, pol::Symbol;
                                     M::Union{Nothing,Integer}=nothing)
-    ka, kr, M = _cylinder_controls(k, a, rho, phi, beta, pol, M)
-    phi, beta = UTDKernels._signed_integer(phi), UTDKernels._signed_integer(beta)
-    dui = im * k * cos(phi - beta) * UTDKernels._cis_product(k,rho,cos(phi-beta))
-    dus = zero(complex(k + a + rho + phi + beta))
-    for m in 0:M
-        cm = if pol === :soft
-            besselj(m, ka) / hankelh2(m, ka)
-        elseif pol === :hard
-            (besselj(m - 1, ka) - besselj(m + 1, ka)) /
-            (hankelh2(m - 1, ka) - hankelh2(m + 1, ka))
-        else
-            throw(ArgumentError("pol must be :soft or :hard"))
-        end
-        hp = k * (hankelh2(m - 1, kr) - hankelh2(m + 1, kr)) / 2
-        dus += (m == 0 ? 1 : 2) * (im)^m * cm * hp * cos(m * (phi - beta))
-    end
-    result = dui - dus
+    k, ka, kr, M = _cylinder_controls(k, a, rho, phi, beta, pol, M)
+    angle = _cylinder_bearing(phi) - _cylinder_bearing(beta)
+    dui = im * k * cos(angle) * UTDKernels._cis_product(k, rho, cos(angle))
+    result = dui + _cylinder_wave(k, ka, kr, angle, pol, M, true)
     UTDKernels._number_isfinite(result) || throw(DomainError(result,"cylinder derivative exceeds the active numeric range"))
     return result
 end
