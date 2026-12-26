@@ -51,10 +51,17 @@ its narrower existing `1:256` order contract even though both families share
 the cache.
 
 Both rules support ForwardDiff on a smooth branch. The fixed rule provides
-deterministic bulk evaluation. Adaptive quadrature is the certified default,
-especially as ``|\rho|`` approaches one. Its error estimate controls the
+deterministic bulk evaluation. Adaptive quadrature is the certified default.
+Its error estimate controls the
 transition value. A fixed order should be checked
 against the adaptive result for the intended coordinate and correlation range.
+
+The integrand oscillates with the phase in the exponent above. Where binary64
+cannot resolve this phase, the default call raises `DomainError` after up to a
+second. This happens for a few coordinates of size 100 and for most of size
+1000. It also happens for ``1-|\rho|`` below about ``10^{-5}``, unless
+``\xi`` and ``\eta`` are nearly equal (``\rho>0``) or nearly opposite
+(``\rho<0``). Larger tolerances extend the range.
 
 ## Four mechanism weights
 

@@ -22,7 +22,7 @@ where ``Z_s = \eta Z_0`` is the surface impedance, ``\eta = Z_s/Z_0`` is the nor
 \eta = \frac{1}{\sqrt{\varepsilon_r}}.
 ```
 
-This approximation is valid when the material is electrically thick (``|\varepsilon_r| \gg 1``) or when the radius of curvature is large compared to the wavelength.
+This approximation needs an optically dense material (``|\varepsilon_r| \gg 1``) and a radius of curvature that is large compared to the wavelength.
 
 ## Fresnel reflection coefficients
 
@@ -276,7 +276,7 @@ The Holm formulation is a **heuristic** --- it is not derived from the exact imp
    The numerical comparison in the next chapter reports one representative
    sweep; it does not establish a global monotonic trend.
 
-2. **No surface wave terms**: The exact impedance-wedge solution includes surface wave contributions that are absent from the Holm heuristic. These can be significant for reactive (highly lossy) surfaces.
+2. **No surface wave terms**: The exact impedance-wedge solution includes surface wave contributions that are absent from the Holm heuristic. These can be significant for strongly reactive surfaces.
 
 3. **Not reciprocal**: Holm's original fixed incident weights do not in general preserve the coefficient when source and observation directions are exchanged. Later reciprocal modifications use different angle and weight prescriptions and are distinct models.
 

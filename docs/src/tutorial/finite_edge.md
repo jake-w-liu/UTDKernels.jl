@@ -139,3 +139,7 @@ uniformization or route the contribution to a quadrature that resolves it.
 
 Curved edges, vertices, multiple stationary points, and electrically remote
 tails require additional canonical or nonstationary treatment.
+
+The unit of length is free, but the third phase derivative falls with the
+square of the lengths. Beyond about ``10^{150}`` units in binary64 and
+``10^{18}`` units in binary32 it leaves the range of the type.

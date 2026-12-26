@@ -190,7 +190,7 @@ The example shows the expected approach to PEC as the TE impedance angle
 
 ## Validation: reciprocity
 
-The exact solution satisfies reciprocity: ``D(\phi, \phi') = D(\phi', \phi)`` when both faces have the same impedance.
+The exact solution satisfies reciprocity: ``D(\phi, \phi') = D(\phi', \phi)``, also for two faces with different impedances.
 
 ```@example maliuzhinets
 alpha = 1.5π; k = 2π
