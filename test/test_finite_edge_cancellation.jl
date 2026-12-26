@@ -221,6 +221,20 @@ end
     end
 end
 
+@testset "Edges longer than the range of the fourth phase derivative" begin
+    # All lengths times s and k over s multiply the integral by s. A power of
+    # two keeps the data exact.
+    for (T, s) in ((Float32, 2f0^46), (Float64, 2.0^350), (Float64, 2.0^480)),
+        z in T[0.3, 0.9, 1, 4]
+        geometry(u) = FiniteEdgeGeometry(u, T(1.4)*u, -T(0.2)*u, z*u)
+        amplitude(u) = FiniteEdgeAmplitude(one(T), T(0.3)/u, -T(0.2)/u/u)
+        field(u) = finite_edge_epm(-T(0.5)*u, T(0.7)*u, T(20)/u, geometry(u), amplitude(u))/u
+        slope(u) = finite_edge_endpoint_derivative(T(0.7)*u, T(20)/u, geometry(u), amplitude(u))
+        @test field(s) ≈ field(one(T)) rtol=64eps(T)
+        @test slope(s) ≈ slope(one(T)) rtol=64eps(T)
+    end
+end
+
 @testset "Mixed propagation derivatives use promoted distances" begin
     k, s, sp = 3.25, 1.75f0, 2.625f0
     soft(q, r) = first(pec_wedge_apply_sh(1, 1, 1, 1, q, r, sp))

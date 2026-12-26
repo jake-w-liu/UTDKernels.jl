@@ -338,11 +338,10 @@ end
     # even when all inverse-phase coefficients are representable.
     d3 = (data.phi3 / phi2) / root
     d4 = (data.phi4 / phi2) / phi2
-    if abs(_primal_value(data.phi4)) < floatmin(typeof(_primal_value(phi2))) &&
-       abs(_primal_value(data.q)) > 1
+    if abs(_primal_value(data.phi4)) < floatmin(typeof(_primal_value(phi2)))
         # If φ₄ itself is subnormal recover φ₄/φ₂² from the same ranges
         # using a³+b³=(a+b)((a+b)²-3ab) for a=1/ρs, b=1/ρp.
-        d4 = 3 * (4data.q^2-1) * (data.c*phi2*data.c - 3/data.phi0)
+        d4 = 3 * (2data.q-1) * (2data.q+1) * (data.c*phi2*data.c - 3/data.phi0)
     end
     beta = -d3 / (3 * root)
     gamma = (alpha / 36) * (5d3^2 - 3d4)
