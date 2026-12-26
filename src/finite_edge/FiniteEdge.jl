@@ -37,7 +37,7 @@ end
     primal = _primal_value(k)
     isfinite(primal) && primal > zero(primal) ||
         throw(ArgumentError("k must be finite and positive"))
-    return k
+    return _signed_integer(k)
 end
 
 @inline function _finite_edge_checked(value::Number, context::AbstractString)
@@ -700,7 +700,7 @@ Return `J_n=∫[t_a,t_b] t^n exp(-im*k*t²) dt` for `n=0,1,2`.
 function finite_edge_fresnel_moments(t_a::Real, t_b::Real, k::Real)
     _finite_edge_validate_coordinate(t_a, "lower phase coordinate t_a")
     _finite_edge_validate_coordinate(t_b, "upper phase coordinate t_b")
-    _finite_edge_validate_wavenumber(k)
+    k = _finite_edge_validate_wavenumber(k)
     t_a, t_b, k = promote(float(t_a), float(t_b), float(k))
     if _primal_value(t_b) < _primal_value(t_a)
         return map(-, finite_edge_fresnel_moments(t_b, t_a, k))
@@ -828,7 +828,7 @@ function finite_edge_epm(
 )
     _finite_edge_validate_coordinate(a, "lower endpoint a")
     _finite_edge_validate_coordinate(b, "upper endpoint b")
-    _finite_edge_validate_wavenumber(k)
+    k = _finite_edge_validate_wavenumber(k)
     order in (0, 1, 2) || throw(ArgumentError("order must be 0, 1, or 2"))
     if _primal_value(b) < _primal_value(a)
         return -finite_edge_epm(b, a, k, geometry, amplitude; order)
@@ -887,7 +887,7 @@ function finite_edge_stationary_phase(
     geometry::FiniteEdgeGeometry,
     A0::Number,
 )
-    _finite_edge_validate_wavenumber(k)
+    k = _finite_edge_validate_wavenumber(k)
     _number_isfinite(A0) ||
         throw(ArgumentError("stationary finite-edge amplitude A0 must be finite"))
     geometry = _finite_edge_promote(geometry, k)
@@ -911,7 +911,7 @@ function finite_edge_endpoint_derivative(
     amplitude::FiniteEdgeAmplitude,
 )
     _finite_edge_validate_coordinate(endpoint, "finite-edge endpoint")
-    _finite_edge_validate_wavenumber(k)
+    k = _finite_edge_validate_wavenumber(k)
     geometry = _finite_edge_promote(geometry, endpoint, k)
     data = finite_edge_phase_data(geometry)
     transformed = finite_edge_transform_data(data, amplitude)
@@ -956,7 +956,7 @@ function finite_edge_parameter_derivative(
 )
     _finite_edge_validate_coordinate(a, "lower endpoint a")
     _finite_edge_validate_coordinate(b, "upper endpoint b")
-    _finite_edge_validate_wavenumber(k)
+    k = _finite_edge_validate_wavenumber(k)
     _finite_edge_validate_coordinate(
         phase0_derivative,
         "stationary-phase parameter derivative",

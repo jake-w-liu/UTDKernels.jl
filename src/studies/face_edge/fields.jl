@@ -31,6 +31,7 @@ end
 # Form sums and differences only after widening the angular inputs.
 # Explicit Cartesian offsets already encode the caller's crossing side.
 @inline function _field_angles(phi, phip, n, offsets)
+    phi, phip = UTDKernels._signed_integer(phi), UTDKernels._signed_integer(phip)
     offsets === nothing || return phi, phip, n
     p, q, h = UTDKernels._primal_value.((phi, phip, n))
     T = promote_type(typeof(p), typeof(q), typeof(h))
@@ -280,6 +281,7 @@ edge, and physical distance L = s. `mode` selects the edge treatment:
 """
 function wedge_total_field(phi::Real, phip::Real, n::Real, k::Real,
                            s::Real, pol::Symbol; mode::Symbol=:full)
+    phi, phip = UTDKernels._signed_integer(phi), UTDKernels._signed_integer(phip)
     ui, ur0, urn = wedge_go_terms(phi, phip, n, k, s, pol)
     ud = zero(complex(phi + phip + n + k + s))
     if mode !== :delete
@@ -299,7 +301,7 @@ function wedge_total_field(phi::Real, phip::Real, n::Real, k::Real,
                 "mode must be :full, :preserve, :preserve_reflection, or :delete"))
         end
     end
-    return ui + ur0 + urn + ud * UTDKernels._cis_product(-k,s) / sqrt(s)
+    return ui + ur0 + urn + ud * UTDKernels._cis_product(-UTDKernels._signed_integer(k),s) / sqrt(s)
 end
 
 function _cylinder_controls(k, a, rho, phi, beta, pol, M)
@@ -332,6 +334,7 @@ function cylinder_scattered(k::Real, a::Real, rho::Real, phi::Real,
                             beta::Real, pol::Symbol;
                             M::Union{Nothing,Integer}=nothing)
     ka, kr, M = _cylinder_controls(k, a, rho, phi, beta, pol, M)
+    phi, beta = UTDKernels._signed_integer(phi), UTDKernels._signed_integer(beta)
     total = zero(complex(k + a + rho + phi + beta))
     for m in 0:M
         cm = if pol === :soft
@@ -352,6 +355,7 @@ end
 """Incident plane wave exp(i k d_src . x) plus the cylinder series."""
 function cylinder_total(k::Real, a::Real, rho::Real, phi::Real,
                         beta::Real, pol::Symbol; kwargs...)
+    phi, beta = UTDKernels._signed_integer(phi), UTDKernels._signed_integer(beta)
     scattered = cylinder_scattered(k, a, rho, phi, beta, pol; kwargs...)
     ui = UTDKernels._cis_product(k,rho,cos(phi-beta))
     return ui + scattered
@@ -367,6 +371,7 @@ function cylinder_radial_derivative(k::Real, a::Real, rho::Real,
                                     phi::Real, beta::Real, pol::Symbol;
                                     M::Union{Nothing,Integer}=nothing)
     ka, kr, M = _cylinder_controls(k, a, rho, phi, beta, pol, M)
+    phi, beta = UTDKernels._signed_integer(phi), UTDKernels._signed_integer(beta)
     dui = im * k * cos(phi - beta) * UTDKernels._cis_product(k,rho,cos(phi-beta))
     dus = zero(complex(k + a + rho + phi + beta))
     for m in 0:M
@@ -1257,7 +1262,7 @@ function polygon_total(p::PolygonScatterer, point, beta_src::Real,
                 "mode must be :full, :preserve, :preserve_reflection, or :delete"))
         end
         amp = UTDKernels._cis_product(k,d_src[1]*w.r[1]+d_src[2]*w.r[2])
-        u += ud * amp * UTDKernels._cis_product(-k,s) / (parts*sqrt(s))
+        u += ud * amp * UTDKernels._cis_product(-UTDKernels._signed_integer(k),s) / (parts*sqrt(s))
     end
     return u
 end

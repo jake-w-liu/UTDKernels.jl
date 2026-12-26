@@ -264,6 +264,43 @@ using ForwardDiff
         @test two_term_kernel(beta_ordinary, w, 2.0, 3.0) == ordinary_reference
     end
 
+    @testset "unsigned integers keep the sign of a phase" begin
+        geometry = FiniteEdgeGeometry(2.0, 3.0, -1.0, 0.5)
+        amplitude = FiniteEdgeAmplitude(1.0, 0.3, -0.2)
+        studies = UTDKernels.FaceEdge, UTDKernels.CurvatureMeasure, UTDKernels.NullUniform
+        square = studies[1].regular_polygon(4, 1.0)
+        for call in (
+            k -> pec_wedge_apply_sh(0.3 + 0.1im, -0.2 + 0.4im, 1.0, 1.0, k, 2.0, 3.0),
+            k -> finite_edge_epm(-2.0, 1.0, k, geometry, amplitude),
+            k -> finite_edge_stationary_phase(k, geometry, 1.0),
+            k -> finite_edge_endpoint_derivative(1.0, k, geometry, amplitude),
+            k -> finite_edge_parameter_derivative(
+                -2.0, 1.0, k, geometry, amplitude, (0.1, 0.2, 0.3), 0.4, 0.5, 0.6,
+            ),
+            k -> studies[1].wedge_total_field(2.0, 1.0, 1.6, k, 3.0, :soft),
+            k -> studies[1].polygon_total(square, (2.0, 0.3), 0.4, k, :hard),
+            k -> studies[2].ellipse_continuum_reference(1.0, 0.7, k, 0.3; n_dense=64),
+            k -> studies[3].wedge_sdp_quadrature(k, 2.0, 0.7, 2.0, :soft),
+        ), T in (UInt8, UInt)
+            @test all(call(T(4)) .≈ call(4.0))
+        end
+        for kernel in (two_term_kernel, two_term_kernel_derivative)
+            @test kernel(UInt(2), Wedge(UInt(5)), UInt(4), UInt(3)) ≈
+                  kernel(2.0, Wedge(5.0), 4.0, 3.0)
+        end
+        for (phi, phip) in ((1, 2), (2, 1), (4, 3)), T in (UInt8, UInt)
+            for call in (
+                (p, q) -> wedge_DsDh(Wedge(T(5)), RayAngles(p, q), T(4), T(3)),
+                (p, q) -> studies[1].wedge_total_field(p, q, 1.6, 4.0, 3.0, :hard),
+                (p, q) -> studies[1].wedge_pair_terms(p, q, 1.6, 4.0, 3.0),
+                (p, q) -> studies[1].cylinder_total(4.0, 1.0, 1.5, p, q, :soft),
+                (p, q) -> UTDKernels.ShadowSensitivity.sommerfeld_field(p, q, 4.0),
+            )
+                @test all(values(call(T(phi), T(phip))) .≈ values(call(1.0phi, 1.0phip)))
+            end
+        end
+    end
+
     @testset "effective distance and spreading avoid overflow" begin
         large = floatmax(Float64) / 4
         @test effective_L(Distances(large, large)) == large / 2

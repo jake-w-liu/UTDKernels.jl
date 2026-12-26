@@ -285,6 +285,7 @@ end
 # Adding a full period can move the rounded angle across a pole.
 # Only inputs outside the physical chart need periodic reduction.
 @inline function _grazing_beta(beta,alpha)
+    beta=_signed_integer(beta)
     b=_primal_value(beta)
     -_primal_value(alpha)<=b<0 && return -beta,-1
     return wrap_angle(beta,2alpha),1

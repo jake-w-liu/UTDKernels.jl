@@ -190,7 +190,12 @@ function _cis_product(first::Real, second::Real, rest::Real...)
     end
 end
 
+# An unsigned integer wraps around when its sign changes.
+@inline _signed_integer(x::Real) = x
+@inline _signed_integer(x::Unsigned) = signed(widen(x))
+
 function _propagation_phase(k::Real, s::Real)
+    k = _signed_integer(k)
     k0, s0 = promote(float(_primal_value(k)), float(_primal_value(s)))
     high = -k0 * s0
     if k0 isa Union{Float16,Float32,Float64} && isfinite(high)

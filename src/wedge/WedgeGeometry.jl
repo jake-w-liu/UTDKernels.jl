@@ -222,6 +222,7 @@ Returns a NamedTuple with fields:
 kp_four_terms(phi::Real, phip::Real, n::Real) = _kp_four_terms(kp_aj, phi, phip, n)
 
 function _kp_four_terms(distance, phi, phip, n)
+    phi, phip = _signed_integer(phi), _signed_integer(phip)
     beta_minus = phi - phip
     beta_plus  = phi + phip
 

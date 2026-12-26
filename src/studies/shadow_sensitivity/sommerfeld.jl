@@ -77,6 +77,7 @@ function sommerfeld_field(s::Real, p::Real, kappa::Real; polarization::Symbol=:s
     kap = _validate_positive(kappa, "kappa")
     polarization in (:soft, :hard) || throw(ArgumentError("polarization must be :soft or :hard"))
     sign = polarization === :soft ? -1 : 1
+    s, p = UTDKernels._signed_integer(s), UTDKernels._signed_integer(p)
     return sommerfeld_cosine_branch(s - p, kap) + sign *
            sommerfeld_cosine_branch(s + p, kap)
 end
@@ -90,6 +91,7 @@ dkappa)`, using the same branch owner for both PEC polarizations.
 function sommerfeld_field_with_derivatives(s::Real, p::Real, kappa::Real;
                                            polarization::Symbol=:soft)
     polarization in (:soft,:hard) || throw(ArgumentError("polarization must be :soft or :hard"))
+    s, p = UTDKernels._signed_integer(s), UTDKernels._signed_integer(p)
     minus = sommerfeld_cosine_branch_with_derivatives(s-p,kappa)
     plus = sommerfeld_cosine_branch_with_derivatives(s+p,kappa)
     sign = polarization === :soft ? -1 : 1

@@ -489,7 +489,7 @@ function ellipse_continuum_reference(a::Real, b::Real, k::Real, phi::Real; n_den
         amp = 1 + 0.25 * cos(3 * t[j]) - 0.15 * sin(2 * t[j])
         x = a * cos(t[j])
         y = b * sin(t[j])
-        acc += amp * UTDKernels._cis_product(-k,x*qhat[1]+y*qhat[2]) * dens[j]
+        acc += amp * UTDKernels._cis_product(-UTDKernels._signed_integer(k),x*qhat[1]+y*qhat[2]) * dens[j]
     end
     return 2 * pi * acc / n_dense
 end

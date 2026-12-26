@@ -67,6 +67,9 @@ struct Wedge{T<:Real}
     end
 end
 
+# Kernels subtract angles. Unsigned integers would wrap around there.
+Wedge(alpha::Unsigned) = Wedge(_signed_integer(alpha))
+
 # A rounded opening can put the observation on a different image.
 # Keep at least the precision of the stored angle for both ratios,
 # including when a dual number carries that angle.
@@ -98,6 +101,8 @@ struct RayAngles{T<:Real}
 end
 RayAngles(phi::T1, phip::T2) where {T1<:Real, T2<:Real} =
     RayAngles(promote(phi, phip)...)
+RayAngles(phi::T, phip::T) where {T<:Unsigned} =
+    RayAngles(_signed_integer(phi), _signed_integer(phip))
 
 @inline function _validate_distance(x::Real, name::AbstractString)
     x_primal = _angular_primal(x)

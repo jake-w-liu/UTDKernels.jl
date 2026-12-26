@@ -272,14 +272,14 @@ quadrature.
 function wedge_sdp_quadrature(Krho::Real, phi::Real, phi_i::Real, N::Real,
                               polarization::Symbol; saddle::Real=0.0,
                               B::Real=7.0, rtol::Real=1e-13)
-    _positive_real(Krho, "Krho")
+    k = _positive_real(Krho, "Krho")
     B > 0 || throw(ArgumentError("B must be positive"))
     abs(cos(saddle) - 1) < 1e-9 || throw(ArgumentError(
         "only saddles with cos(saddle) = 1 (saddle in 2πℤ) are supported"))
     integrand = b -> begin
         sig = saddle + sign(b) * acos(sech(b)) + im * b
         wedge_kernel(phi + sig, phi_i, N, polarization) *
-            exp(-im * Krho * cos(sig)) * (sech(b) + im)
+            exp(-im * k * cos(sig)) * (sech(b) + im)
     end
     val, err = quadgk(integrand, -B, 0.0, B; rtol=rtol, maxevals=10^7)
     err > 1e-9 * max(1.0, abs(val)) &&
