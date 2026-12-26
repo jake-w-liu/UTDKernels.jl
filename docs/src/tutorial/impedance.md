@@ -167,7 +167,7 @@ Term 3 accounts for diffraction of the field reflected from the n-face, and term
 ### Key properties
 
 1. **PEC reduction**: At fixed non-grazing incidence, the Holm coefficient approaches the PEC UTD as ``|\varepsilon_r| \to \infty``.
-2. **Shadow-boundary continuity**: The regularised ``\cot\!\cdot\!F`` product ensures finite values at shadow boundaries, independent of the face material.
+2. **Finite values at shadow boundaries**: The regularised ``\cot\!\cdot\!F`` product stays finite there, independent of the face material. The total field is continuous at the incident shadow boundary if the source lies on the side of the o-face (see the [limitations](@ref holm_limitations)).
 3. **ForwardDiff compatibility**: The coefficient supports ForwardDiff at smooth angular points, enabling gradient-based optimisation away from branch seams.
 4. **Heuristic nature**: The formula is not derived from the exact impedance-wedge solution. It is an engineering approximation whose accuracy improves as ``|\varepsilon_r|`` increases.
 
@@ -267,7 +267,7 @@ println("∂|D_h|/∂φ (FD): $(round(grad_fd, sigdigits=6))")
 println("Relative error:  $(round(abs(grad_ad - grad_fd) / abs(grad_ad), sigdigits=2))")
 ```
 
-## Limitations of the Holm heuristic
+## [Limitations of the Holm heuristic](@id holm_limitations)
 
 The Holm formulation is a **heuristic** --- it is not derived from the exact impedance-wedge solution. Known limitations include:
 
@@ -280,6 +280,8 @@ The Holm formulation is a **heuristic** --- it is not derived from the exact imp
 
 3. **Not reciprocal**: Holm's original fixed incident weights do not in general preserve the coefficient when source and observation directions are exchanged. Later reciprocal modifications use different angle and weight prescriptions and are distinct models.
 
-4. **Normal incidence only**: Like the PEC UTD, the 2D formulation assumes normal incidence on the edge. Extension to oblique incidence requires additional considerations.
+4. **Source on the side of the o-face**: Only term 2 has the incident weight one. It belongs to the shadow boundary ``\phi = \phi' + \pi`` of a source that lights the o-face. For ``\phi' > \pi`` the incident wave ends at ``\phi = \phi' - \pi``. Term 1 compensates it there with the weight ``R_0R_n``, so the total field jumps by ``|1-R_0R_n|`` times the incident wave. Count the azimuths from the face on the side of the source: if ``\phi' > \alpha/2``, exchange the two materials and pass ``\alpha-\phi`` and ``\alpha-\phi'``.
+
+5. **Normal incidence only**: Like the PEC UTD, the 2D formulation assumes normal incidence on the edge. Extension to oblique incidence requires additional considerations.
 
 For validation against the exact solution, see [Maliuzhinets Exact Solution](@ref maliuzhinets).

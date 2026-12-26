@@ -40,6 +40,10 @@ For each polarization, ``M_1 = R_0 R_n`` and ``M_2 = 1`` throughout the
 wedge. The grazing factor ``G`` is ``1/2`` at exact face-grazing incidence
 and ``1`` otherwise.
 
+These weights need a source on the side of face o (φ' ≤ α/2). Otherwise
+exchange the two materials and pass α − φ and α − φ'. For φ' > π the total field
+would jump at the incident shadow boundary, where c1 has the weight ``R_0 R_n``.
+
 The face-specific Fresnel angles depend on both incident and observation
 directions, as in Holm's definition:
   - Face o (φ=0):  θ_o = min(φ', φ)

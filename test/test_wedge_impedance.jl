@@ -451,3 +451,22 @@ end
         end
     end
 end
+
+@testset "Holm field at the incident shadow boundary of a source beyond the edge" begin
+    # The weight one belongs to a source on the side of the o-face. Exchanged
+    # materials and azimuths bring a source beyond π to this side.
+    k, s = 10.0, 2.0
+    for alpha in (1.5π, 1.75π), source in (1.05π, 1.25π, 1.4π),
+        (face_o, face_n) in ((4.0, 9.0), (3.0, 10.0 - 1.0im))
+        exchanged = ImpedanceWedge(alpha, WedgeFaceMaterial(face_n), WedgeFaceMaterial(face_o))
+        function total(phi)
+            incident = abs(phi - source) < π ? cis(k * s * cos(phi - source)) : 0.0im
+            coefficients = impedance_wedge_DsDh(
+                exchanged, RayAngles(alpha - phi, alpha - source), k, s,
+            )
+            return incident .+ coefficients .* (cis(-k * s) / sqrt(s))
+        end
+        jump = total(source - π + 1e-9) .- total(source - π - 1e-9)
+        @test maximum(abs, jump) < 1e-6
+    end
+end
