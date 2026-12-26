@@ -64,6 +64,24 @@ end
     end
 end
 
+@testset "Transition checks distinguish the stored points from the generator" begin
+    checks = wdc_ftf_samples()
+    @test first.(checks) == (0.3, 0.5, 0.7, 1.0, 1.5, 2.3, 4.0, 5.5, 10.0, 50.0)
+    # Direct substitution into FTF in generate_wdc_reference.m, including
+    # the small-x value at x=0.3 and each interval's right-hand slope.
+    generator = (0.5728185845685434 + 0.26752441046091174im,
+                 0.6768 + 0.2682im, 0.74389 + 0.25491im, 0.8095 + 0.2322im,
+                 0.87296 + 0.19818im, 0.92398 + 0.15762im, 0.96575 + 0.10725im,
+                 0.9797 + 0.0828im, 0.99296875 + 0.048125im, 0.99970075 + 0.009985im)
+    for ((x, stored, branch), expected) in zip(checks, generator)
+        @test branch ≈ expected atol=4eps(Float64) rtol=0
+        @test abs(F_utd(x) - stored) <= MATLAB_FTF_TOL * abs(stored)
+        @test abs(F_utd(x) - branch) <= MATLAB_FTF_TOL * abs(branch)
+    end
+    @test checks[1][2] == 0.5729 + 0.2677im
+    @test checks[9][2] == 0.993047 + 0.048344im
+end
+
 @testset "WDC validation harness fails closed" begin
     @test compare_transition_function(; verbose=false) <= MATLAB_FTF_TOL
 
@@ -75,6 +93,8 @@ end
         cli = validation_cli_result(path)
         @test cli.exitcode == 0
         @test occursin("All validation checks passed.", cli.output)
+        @test occursin("Max relative error vs stored values", cli.output)
+        @test occursin("Max relative error vs FTF branches", cli.output)
     end
 
     with_wdc_fixture([EXACT_BOUNDARY_WDC_ROW]) do path

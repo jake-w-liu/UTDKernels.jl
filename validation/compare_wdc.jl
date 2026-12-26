@@ -8,7 +8,7 @@ Convention mapping:
   WDC prefactor CT/(n*sin(β₀)) with β₀=90° equals our prefactor at k=2π.
 
 Known accuracy differences:
-  - MATLAB FTF uses 8-point table interpolation (~3-4 digit accuracy).
+  - MATLAB FTF uses a small-x expansion, an eight-point table and a large-x expansion.
     UTDKernels evaluates the transition without table interpolation.
   - At exact shadow/reflection boundaries, D flips sign. The two implementations
     may pick opposite sides → error of exactly 2.0 (sign flip, same magnitude).
@@ -350,49 +350,59 @@ function run_comparison(; verbose=true, csvfile::AbstractString=CSV_FILE)
 end
 
 # ==========================================================================
-# F_utd vs MATLAB FTF reference values (generated from MATLAB)
+# Transition checks at the eight knots and two large arguments
 # ==========================================================================
-function compare_transition_function(; verbose::Bool=true)
-    # Generate MATLAB FTF reference values by running FTF at selected x
-    # These were verified against the MATLAB implementation:
-    matlab_ftf = [
-        # x         Re(F)       Im(F)
-        (0.3,   0.5729,    0.2677),   # table point
-        (0.5,   0.6768,    0.2682),   # table point
-        (0.7,   0.7439,    0.2549),   # table point
-        (1.0,   0.8095,    0.2322),   # table point
-        (1.5,   0.8730,    0.1982),   # table point
-        (2.3,   0.9240,    0.1577),   # table point
-        (4.0,   0.9658,    0.1073),   # table point
-        (5.5,   0.9797,    0.0828),   # table point
-        (10.0,  0.993047,  0.048344), # asymptotic
-        (50.0,  0.999700,  0.009985), # asymptotic
-    ]
+function wdc_ftf_samples()
+    x = (0.3, 0.5, 0.7, 1.0, 1.5, 2.3, 4.0, 5.5, 10.0, 50.0)
+    # Keep all ten historical checks, including the two separate tail values.
+    stored = (0.5729 + 0.2677im, 0.6768 + 0.2682im, 0.7439 + 0.2549im,
+              0.8095 + 0.2322im, 0.8730 + 0.1982im, 0.9240 + 0.1577im,
+              0.9658 + 0.1073im, 0.9797 + 0.0828im,
+              0.993047 + 0.048344im, 0.999700 + 0.009985im)
+    # FTF in generate_wdc_reference.m takes its small-x branch at 0.3.
+    # At subsequent knots it uses the slope from the next knot up to 5.5.
+    slopes = (0.0im, 0.5195 + 0.0025im, 0.3355 - 0.0665im, 0.2187 - 0.0757im,
+              0.127 - 0.068im, 0.0638 - 0.0506im, 0.0246 - 0.0296im, 0.0093 - 0.0163im)
+    return ntuple(length(x)) do i
+        t = x[i]
+        branch = if t <= 0.3
+            ((1.253 + 1.253im)*sqrt(t) - 2im*t - 0.6667*t^2) * cis(t)
+        elseif t <= 5.5
+            j = min(i + 1, 8)
+            stored[j] + slopes[j]*(t - x[j])
+        else
+            1 + (75/(16*t^2) - 0.75)/t^2 + im*(0.5 - 15/(8*t^2))/t
+        end
+        (t, stored[i], branch)
+    end
+end
 
+function compare_transition_function(; verbose::Bool=true)
     if verbose
         println()
         println("="^80)
-        println("F_utd(x) vs MATLAB FTF table points")
+        println("F_utd(x) vs stored values and the FTF branches in generate_wdc_reference.m")
         println("="^80)
-        @printf("%-8s %-24s %-24s %-10s\n", "x", "F_utd", "F_matlab", "rel_err")
+        @printf("%-8s %-24s %-20s %-20s\n", "x", "F_utd", "rel_err stored", "rel_err generator")
     end
 
-    max_err = 0.0
-    for (x, re_m, im_m) in matlab_ftf
+    max_stored, max_branch = 0.0, 0.0
+    for (x, stored, branch) in wdc_ftf_samples()
         F_jl = F_utd(x)
-        F_ml = complex(re_m, im_m)
-        e = abs(F_jl - F_ml) / abs(F_ml)
-        max_err = max(max_err, e)
+        es = abs(F_jl - stored) / abs(stored)
+        eb = abs(F_jl - branch) / abs(branch)
+        max_stored = max(max_stored, es)
+        max_branch = max(max_branch, eb)
         if verbose
-            @printf("%-8.1f %+.6f%+.6fi  %+.4f%+.4fi     %.2e\n",
-                    x, real(F_jl), imag(F_jl), re_m, im_m, e)
+            @printf("%-8.1f %+.6f%+.6fi     %-20.2e %-20.2e\n", x, real(F_jl), imag(F_jl), es, eb)
         end
     end
     if verbose
-        @printf("\nMax relative error vs MATLAB table: %.2e\n", max_err)
-        @printf("Tolerance: %.2e (the MATLAB table is rounded/interpolated)\n", MATLAB_FTF_TOL)
+        @printf("\nMax relative error vs stored values: %.2e\n", max_stored)
+        @printf("Max relative error vs FTF branches: %.2e\n", max_branch)
+        @printf("Tolerance for both comparisons: %.2e\n", MATLAB_FTF_TOL)
     end
-    return max_err
+    return max(max_stored, max_branch)
 end
 
 function main(args=ARGS; verbose::Bool=true)
@@ -411,7 +421,7 @@ function main(args=ARGS; verbose::Bool=true)
             println("\nAll validation checks passed.")
         else
             transition_error > MATLAB_FTF_TOL && @printf(
-                "\nTransition-function table error %.2e exceeded tolerance %.2e.\n",
+                "\nTransition-function comparison error %.2e exceeded tolerance %.2e.\n",
                 transition_error,
                 MATLAB_FTF_TOL,
             )
