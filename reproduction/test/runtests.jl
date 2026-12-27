@@ -5,6 +5,25 @@ using TOML
 include(joinpath(@__DIR__,"..","run.jl"))
 include("null_uniform_diagnostics.jl")
 
+module SpatialCarrierTest
+using Test
+include(joinpath(@__DIR__,"..","studies","face-grazing","spatial_validation.jl"))
+@testset "Carrier at finite sample 647" begin
+    k=571060.2399058217
+    observer=SVector(0.03632759305771908,0.9993399351485123,0.0)
+    # Independent 90-decimal evaluation with these binary64 coordinates.
+    phase=complex(0.9298128990830873,-0.3680325701601757)
+    coefficient=complex(-0.125,0.25)
+    function errors(carrier)
+        recovered,err=check_carrier(k,zero(observer),observer,carrier*coefficient,coefficient)
+        abs(recovered/coefficient-1),err
+    end
+    @test all(<(4eps(Float64)),errors(phase))
+    @test first(errors(cis(-k*prevfloat(1.0))))>1e-10
+    @test last(errors(phase*cis(1e-6)))>4eps(k)+4eps(Float64)
+end
+end
+
 @testset "Complete-run manuscript metadata uses the actual runtime" begin
     mktempdir() do directory
         mkpath(joinpath(directory, "data"))

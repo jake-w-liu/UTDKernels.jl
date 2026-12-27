@@ -46,7 +46,11 @@ finite-distance field or a finite-edge far-field extraction.
 checks exact stored coefficient reductions, scores finite physical fields with
 the independent oracle at their actual represented L, and performs held-out
 3D dyad rotations. Its receipt separates coefficient error, angular encoding
-and propagation-phase rounding. `test/face_grazing_spatial.jl` additionally checks
+and propagation-phase rounding. For normal incidence it removes the outgoing
+phase computed from the endpoint coordinates at 256-bit precision. It also
+compares the carrier recovered from the field and the local coefficient
+with that same phase. Rounding the distance first would mix phase error
+into the coefficient check. `test/face_grazing_spatial.jl` additionally checks
 both polarizations, oblique finite fields, rigid covariance, explicit carrier
 and derivative failures, uncomputed hard channels, domain rejection and the
 infinite-distance API distinction.

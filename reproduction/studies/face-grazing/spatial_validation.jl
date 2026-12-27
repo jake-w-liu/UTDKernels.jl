@@ -19,6 +19,19 @@ function spatial_context(g,h)
     return (;edge,wave,axis,source=direction(h),outgoing=direction(g.phi))
 end
 
+# The carrier uses the represented endpoints. A rounded norm loses low
+# bits which can change the phase by more than the coefficient tolerance.
+# This study has unit excitation and zero incident phase at the edge.
+function check_carrier(k, point, observation, scaled_field, coefficient)
+    return setprecision(BigFloat,256) do
+        delta=BigFloat.(observation)-BigFloat.(point)
+        exact=cis(-BigFloat(k)*sqrt(sum(abs2,delta)))
+        recovered=scaled_field/ComplexF64(exact)
+        observed=scaled_field/coefficient
+        recovered,Float64(abs(Complex{BigFloat}(observed)-exact))
+    end
+end
+
 function validate_population(data;far_field=false)
     filename=far_field ? "ensemble_farfield.csv" : "ensemble.csv"
     _,rows=numeric_csv(joinpath(data,filename))
@@ -50,23 +63,20 @@ function validate_population(data;far_field=false)
             isinf(evaluation.transition_distance) && !hasproperty(evaluation,:distance) ||
                 error("infinite-distance local coefficient was mislabeled as finite propagation")
         else
-            result=grazing_ray_field(context.wave,g.L*context.outgoing,context.edge;
+            observation=g.L*context.outgoing
+            result=grazing_ray_field(context.wave,observation,context.edge;
                 method=:fixed,soft_only=true,local_angles=angles,allow_interior=true,
                 transition_margin=tm,x_margin=xm)
             # Score the actual represented physical transition distance,
             # separately from the nominal L in the coefficient population.
             physical=Geom(g.alpha,g.phi,g.k,result.coefficients.transition_distance)
             reference=soft_hp(physical,h;dps=60)
-            phase=cis(-g.k*result.distance)
-            recovered=dot(context.axis,result.field.electric)*sqrt(result.distance)/phase
+            scaled_field=dot(context.axis,result.field.electric)*sqrt(result.distance)
+            recovered,phase_error=check_carrier(g.k,result.point,observation,
+                                                scaled_field,result.coefficients.Ds)
             coefficient_error=rel(recovered,reference)
             max_field_coefficient=max(max_field_coefficient,coefficient_error)
             coefficient_error<1e-10 || error("physical field coefficient reduction failed in row $count")
-            # Propagation is assessed separately against exact binary64 inputs.
-            phase_error=setprecision(BigFloat,256) do
-                exact=cis(-BigFloat(g.k)*BigFloat(result.distance))
-                Float64(abs(Complex{BigFloat}(phase)-exact))
-            end
             max_field_phase=max(max_field_phase,phase_error)
             phase_error<=4eps(abs(g.k*result.distance))+4eps(Float64) ||
                 error("outgoing phase exceeded its floating-point argument budget")
