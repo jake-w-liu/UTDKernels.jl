@@ -59,6 +59,25 @@ The derivative follows from
 nearly axial link, where the two signed range derivatives can round
 to opposite unit values.
 
+The inverse series is ``s=s_0+\alpha t+\beta t^2+\gamma t^3+O(t^4)``.
+At large ranges, the third and fourth phase derivatives can round to
+zero while these coefficients are still significant. Keep the object
+returned by `finite_edge_phase_data(geometry)`. It retains the two
+transverse ranges so that the inverse series can use their ratio.
+With ``D=(\rho_p-\rho_s)/(\rho_p+\rho_s)``,
+``q=(z_p-z_s)/(\rho_s+\rho_p)`` and ``c=\sqrt{1+q^2}``, matching the
+powers through fourth order in ``\Phi(s)-\Phi_0=t^2`` gives
+
+```math
+\alpha^2=\frac{2c^3\rho_s\rho_p}{\rho_s+\rho_p},\quad
+\beta=qcD,\qquad
+8\alpha\gamma=c^2\left[1+3D^2+4q^2(2D^2-1)\right].
+```
+
+The seven-argument `FiniteEdgePhaseData` constructor still accepts
+precomputed derivatives. Such inputs cannot recover the sign of a
+third derivative already rounded to zero.
+
 ## Local amplitude data
 
 Supply the physical amplitude value and its first two axial derivatives at

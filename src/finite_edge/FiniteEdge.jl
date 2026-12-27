@@ -88,7 +88,17 @@ struct FiniteEdgePhaseData{T<:Real}
     phi2::T
     phi3::T
     phi4::T
+    # The unscaled third and fourth derivatives may round to zero even
+    # though the inverse map has finite, nonzero coefficients.
+    ranges::Union{Nothing,NTuple{2,T}}
 end
+
+# Previously constructed data carry only the derivatives. Preserve both
+# forms of the public constructor and use those derivatives in that case.
+FiniteEdgePhaseData{T}(q,c,s0,phi0,phi2,phi3,phi4) where {T<:Real} =
+    FiniteEdgePhaseData{T}(q,c,s0,phi0,phi2,phi3,phi4,nothing)
+FiniteEdgePhaseData(q::T,c::T,s0::T,phi0::T,phi2::T,phi3::T,phi4::T) where {T<:Real} =
+    FiniteEdgePhaseData{T}(q,c,s0,phi0,phi2,phi3,phi4)
 
 """
     FiniteEdgeAmplitude(A0, A1, A2)
@@ -127,6 +137,15 @@ end
         abs(_primal_value(geometry.rho_p)),
         abs(_primal_value(geometry.z_p - geometry.z_s)),
     )
+end
+
+# At large ranges the transformed amplitude and Fresnel moments
+# can overflow or underflow separately. Evaluate their entire product
+# in the wide workspace, including all requested derivatives.
+@inline function _finite_edge_long_ranges(g)
+    r = min(_primal_value(g.rho_s), _primal_value(g.rho_p))
+    T = typeof(r)
+    return T <: Union{Float16,Float32,Float64} && r >= ldexp(one(T),exponent(floatmax(T))÷2-2)
 end
 
 @inline _finite_edge_range(rho, dz) = hypot(rho, dz)
@@ -184,9 +203,13 @@ end
     if signbit(_primal_value(u)) != signbit(_primal_value(v))
         p = a*v
         if isfinite(_primal_value(p)) && isfinite(_primal_value(b*u))
-            return (fma(b, u, p) + fma(a, v, -p)) / (a+b)
+            s = (fma(b, u, p) + fma(a, v, -p)) / (a+b)
+            # A derivative of the numerator may overflow before division.
+            _number_isfinite(s) && return s
         end
-        return (b/(a+b))*u + (a/(a+b))*v
+        # Separately rounded weights can shift an exact stationary zero
+        # when a product overflows. Reuse the widened displacement.
+        return -_finite_edge_offset_wide(zero(a), a, b, u, v)
     end
     return u + (a/(a+b)) * (v-u)
 end
@@ -216,9 +239,10 @@ end
            abs(n) < max(abs(_primal_value(b)*_primal_value(dx)), abs(_primal_value(a)*_primal_value(dy)))
             return _finite_edge_offset_wide(t, a, b, u, v)
         end
-        return numerator / (a+b)
+        offset = numerator / (a+b)
+        _number_isfinite(offset) && return offset
     end
-    return t - _finite_edge_axis(g)
+    return _finite_edge_offset_wide(t, a, b, u, v)
 end
 
 @noinline function _finite_edge_offset_wide(t, a, b, u, v)
@@ -311,7 +335,7 @@ function finite_edge_phase_data(geometry::FiniteEdgeGeometry{T}) where {T}
     s0 = _finite_edge_axis(geometry)
     phi0 = _finite_edge_range(rho_sum, dz)
     # Inverse stationary ranges keep the angular factors bounded.
-    us, up = inv(rho_s*c), inv(rho_p*c)
+    us, up = one(T)/(rho_s*c), one(T)/(rho_p*c)
     cosine, sine = inv(c), q/c
     phi2 = (us + up) * cosine * cosine
     diff = _primal_value(rho_s) <= _primal_value(rho_p) ?
@@ -327,18 +351,53 @@ function finite_edge_phase_data(geometry::FiniteEdgeGeometry{T}) where {T}
     _finite_edge_checked(phi4, "finite-edge phase datum phi4")
     _primal_value(phi2) > zero(_primal_value(phi2)) ||
         throw(DomainError(phi2, "finite-edge stationary point must be nondegenerate"))
-    return FiniteEdgePhaseData{T}(q, c, s0, phi0, phi2, phi3, phi4)
+    return FiniteEdgePhaseData{T}(q, c, s0, phi0, phi2, phi3, phi4, (rho_s,rho_p))
+end
+
+@inline function _finite_edge_geometric_inverse(q, c, ranges)
+    # Expand the constant-path ellipse at Φ=Φ₀+t². The transverse
+    # asymmetry D fixes the sign of β even when Φ''' underflows.
+    # α² = 2c³ab/(a+b), β = qcD,
+    # 8αγ = c²[1+3D²+4q²(2D²-1)].
+    a,b = ranges
+    forward = _primal_value(a) <= _primal_value(b)
+    small,large = forward ? (a,b) : (b,a)
+    # Differentiate through the small ratio. Dividing large by a+b
+    # first can round the quotient to one and erase its derivative.
+    ratio = small/large
+    alpha = sqrt((2small)/(1+ratio)) * sqrt(c) * c
+    D = if _primal_value(ratio) > 1/2
+        (b-a)/(a+b)
+    else
+        magnitude = (1-ratio)/(1+ratio)
+        forward ? magnitude : -magnitude
+    end
+    beta = (q*D)*c
+    factor = (c/alpha)*(c/8)
+    gamma = if abs(_primal_value(q)) <= 1
+        # Keep the zeros at q=±1/2 for equal transverse ranges.
+        factor*((1-2q)*(1+2q) + (3+8q^2)*D^2)
+    else
+        factor*(1+3D^2) + (factor*2q)*(2q*(2D^2-1))
+    end
+    return alpha,beta,gamma
 end
 
 @inline function _finite_edge_inverse_phase_coefficients(data::FiniteEdgePhaseData)
+    # Use the ranges even when the derivatives themselves fit. For
+    # example, ∂Φ₄/∂ρ can underflow one power of length before Φ₄.
+    if data.ranges !== nothing
+        return _finite_edge_geometric_inverse(data.q, data.c, data.ranges)
+    end
     phi2 = data.phi2
+    tiny = floatmin(typeof(_primal_value(phi2)))
     root = sqrt(phi2)
     alpha = sqrt(2 * one(phi2)) / root
     # Normalize before forming powers. At grazing φ₂³ may underflow
     # even when all inverse-phase coefficients are representable.
     d3 = (data.phi3 / phi2) / root
     d4 = (data.phi4 / phi2) / phi2
-    if abs(_primal_value(data.phi4)) < floatmin(typeof(_primal_value(phi2)))
+    if abs(_primal_value(data.phi4)) < tiny
         # If φ₄ itself is subnormal recover φ₄/φ₂² from the same ranges
         # using a³+b³=(a+b)((a+b)²-3ab) for a=1/ρs, b=1/ρp.
         d4 = 3 * (2data.q-1) * (2data.q+1) * (data.c*phi2*data.c - 3/data.phi0)
@@ -369,6 +428,22 @@ function finite_edge_transform_data(
     return FiniteEdgeTransformData(alpha, beta, gamma, G0, G1, G2)
 end
 
+# Each leg can fit even when twice its length does not. Apply the
+# same exact scale to both sums before taking their ratio.
+@inline function _finite_edge_sum_ratio(a,b,r,p)
+    num, den = a+b, r+p
+    if _number_isfinite(num) && _number_isfinite(den)
+        return num/den
+    end
+    return (a/2 + b/2)/(r/2 + p/2)
+end
+
+@inline function _finite_edge_root_sum(r,p)
+    u = r+p
+    _number_isfinite(u) && return sqrt(u)
+    return 2sqrt(r/4+p/4)
+end
+
 # At the stationary point the two unit directions in the (ρ,z)
 # plane are (cosine, ±sine). Write p for the projection of one leg
 # onto its stationary direction. The transverse component is cosine*x
@@ -377,9 +452,9 @@ end
 # Both forms avoid subtracting nearly equal lengths, even at grazing.
 @inline function _finite_edge_leg_factor(r, p, x, cosine, near)
     if _primal_value(p) < 0 || (!near && _primal_value(p) < _primal_value(r)/2)
-        return sqrt(r-p) / abs(x)
+        return _finite_edge_root_sum(r,-p) / abs(x)
     end
-    return cosine / sqrt(r+p)
+    return cosine / _finite_edge_root_sum(r,p)
 end
 
 @inline function _finite_edge_factors(s, geometry, data, x, threshold)
@@ -392,6 +467,14 @@ end
     bs = _finite_edge_leg_factor(rs, ps, x, cosine, near)
     bp = _finite_edge_leg_factor(rp, pp, x, cosine, near)
     return bs, bp, rs, rp
+end
+
+# Halving a subnormal curvature can give zero even when the slope
+# is normal. Derivatives of curvature can underflow earlier.
+@inline function _finite_edge_needs_inverse(phi2)
+    p = _primal_value(phi2)
+    tiny = floatmin(typeof(p))
+    return p < 2tiny || (_number_contains_ad(phi2) && p < 4sqrt(tiny))
 end
 
 # Near s₀, the curvature of t can be much smaller than the separate
@@ -411,9 +494,15 @@ end
     U = A+D
     half = ((w/c)/c)/U
     M = sqrt(1+2half)
-    factor = sqrt(data.phi2)/sqrt((U/2)*(M+1))
     dU = (odd-2w+B*B/U)/D
     dM = half*(2-dU)/(M*(M+1))
+    if _finite_edge_needs_inverse(data.phi2)
+        # ∂Φ₂ can round to zero while the derivative of t is normal.
+        alpha = first(_finite_edge_geometric_inverse(data.q,c,(a,b)))
+        divisor = alpha*sqrt((U/4)*(M+1))
+        return x/divisor, (1-(dU+dM)/2)/divisor
+    end
+    factor = sqrt(data.phi2)/sqrt((U/2)*(M+1))
     return x*factor, factor*(1-(dU+dM)/2)
 end
 
@@ -485,7 +574,9 @@ end
     data::FiniteEdgePhaseData,
 )
     x = _finite_edge_offset(s, geometry)
-    _scalar_exact_zero(x) && return sqrt(data.phi2 / 2)
+    if _scalar_exact_zero(x) && !_finite_edge_needs_inverse(data.phi2)
+        return sqrt(data.phi2 / 2)
+    end
     _finite_edge_local_offset(x, geometry, data) && return last(_finite_edge_local_map(x, geometry, data))
     bs, bp, rs, rp = _finite_edge_factors(
         s, geometry, data, x, _FINITE_EDGE_CANCELLATION_THRESHOLD,
@@ -656,7 +747,7 @@ function _finite_edge_segment_width(a, b, g, data, ta, tb)
     sa, pa, rsa, rpa = terms(a, ta)
     sb, pb, rsb, rpb = terms(b, tb)
     function leg(u, v, r, p, r0)
-        return u*((r+r0)/(r+p)) + v*((p+r0)/(r+p))
+        return u*_finite_edge_sum_ratio(r,r0,r,p) + v*_finite_edge_sum_ratio(p,r0,r,p)
     end
     slope = leg(sa, sb, rsa, rsb, g.rho_s*data.c) + leg(pa, pb, rpa, rpb, g.rho_p*data.c)
     left, right, _ = promote(a, b, slope)
@@ -679,6 +770,9 @@ end
 
 @inline function _finite_edge_fresnel_tail(scaled, carrier)
     x = scaled / sqrt(2 * one(scaled))
+    # erfcx(x+ix) = w(-x+ix). Use the arbitrary-precision kernel
+    # when the whole integral has been widened.
+    _primal_value(x) isa BigFloat && return carrier*_null_wide_faddeeva(complex(-x,x))
     return carrier * _faddeeva_erfcx(complex(x, x))
 end
 
@@ -791,8 +885,8 @@ end
 # coincide. On an axial link the remaining endpoint term can then cancel
 # with the derivative of the transformed amplitude. Repeat the full local
 # integral with the original seeds, preserving the represented phase centre.
-@noinline function _finite_edge_local_epm_wide(a, b, k, g, amp, order, data, native::C)::C where {C}
-    P = typeof(_primal_value(real(native)))
+@noinline function _finite_edge_local_wide(f, a, b, k, g, amp, data, ::Type{C})::C where {C}
+    P = typeof(_primal_value(real(zero(C))))
     phase = _primal_value(data.phi0)
     width = abs(P(_primal_value(b)) - P(_primal_value(a)))
     angular = log2(_primal_value(data.c))
@@ -800,11 +894,17 @@ end
     lost = max(0, ceil(Int, angular + max(angular,span)))
     work = _shadow_phase_work_precision(log(_primal_value(k))+log(phase), P;
                                         cancellation_bits=lost)
-    wide = _shadow_stable_wide_value(typeof(native), work, "finite-edge local derivative") do
+    return _shadow_stable_wide_value(C, work, "finite-edge local integral") do
         u,v,w = _faddeeva_widen_bigfloat.((a,b,k))
         gw = FiniteEdgeGeometry(_faddeeva_widen_bigfloat.((g.rho_s,g.rho_p,g.z_s,g.z_p))...)
         aw = FiniteEdgeAmplitude(_faddeeva_widen_bigfloat.((amp.A0,amp.A1,amp.A2))...)
-        _finite_edge_epm_ordered(u,v,w,gw,aw,order,BigFloat(phase))
+        f(u,v,w,gw,aw,BigFloat(phase))
+    end
+end
+
+@noinline function _finite_edge_local_epm_wide(a, b, k, g, amp, order, data, native::C)::C where {C}
+    wide = _finite_edge_local_wide(a,b,k,g,amp,data,C) do u,v,w,gw,aw,phase
+        _finite_edge_epm_ordered(u,v,w,gw,aw,order,phase)
     end
     primal(z) = complex(_primal_value(real(z)), _primal_value(imag(z)))
     return (wide - primal(wide)) + primal(native)
@@ -833,6 +933,13 @@ function finite_edge_epm(
         return -finite_edge_epm(b, a, k, geometry, amplitude; order)
     end
     geometry = _finite_edge_promote(geometry, a, b, k)
+    if _finite_edge_long_ranges(geometry)
+        local_data = finite_edge_phase_data(geometry)
+        C = typeof(complex(zero(geometry.rho_s)+zero(amplitude.A0)+zero(a)+zero(b)+zero(k)))
+        return _finite_edge_local_wide(a,b,k,geometry,amplitude,local_data,C) do u,v,w,gw,aw,phase
+            _finite_edge_epm_ordered(u,v,w,gw,aw,order,phase)
+        end
+    end
     return _finite_edge_epm_ordered(a,b,k,geometry,amplitude,order,nothing)
 end
 
@@ -851,8 +958,13 @@ function _finite_edge_epm_ordered(a,b,k,geometry,amplitude,order,centre)
         data,
         _FINITE_EDGE_CANCELLATION_THRESHOLD,
     )
-    moments = centre === nothing ? first(_finite_edge_segment_moments(a,b,k,geometry,data,t_a,t_b)) :
-              _finite_edge_wide_moments(t_a, t_b, k)
+    moments = if centre === nothing
+        first(_finite_edge_segment_moments(a,b,k,geometry,data,t_a,t_b))
+    elseif sqrt(_primal_value(k))*max(abs(_primal_value(t_a)),abs(_primal_value(t_b))) <= 1
+        _finite_edge_wide_moments(t_a,t_b,k)
+    else
+        finite_edge_fresnel_moments(t_a,t_b,k)
+    end
     coefficients = (transformed.G0, transformed.G1, transformed.G2)
     acc = zero(coefficients[1] * moments[1])
     @inbounds for n in 0:order
@@ -892,8 +1004,9 @@ function finite_edge_stationary_phase(
     geometry = _finite_edge_promote(geometry, k)
     data = finite_edge_phase_data(geometry)
     pi_value = _finite_edge_pi(k + zero(data.phi0))
+    alpha = first(_finite_edge_inverse_phase_coefficients(data))
     result = A0 * _propagation_phase(k, data.phi0) * cis(-pi_value / 4) *
-             sqrt(2 * pi_value / (k * data.phi2))
+             (alpha * (sqrt(pi_value)/sqrt(k + zero(data.phi2))))
     return _finite_edge_checked(result, "finite-edge stationary-phase value")
 end
 
@@ -912,6 +1025,14 @@ function finite_edge_endpoint_derivative(
     _finite_edge_validate_coordinate(endpoint, "finite-edge endpoint")
     k = _finite_edge_validate_wavenumber(k)
     geometry = _finite_edge_promote(geometry, endpoint, k)
+    if _finite_edge_long_ranges(geometry)
+        local_data = finite_edge_phase_data(geometry)
+        C = typeof(complex(zero(geometry.rho_s)+zero(amplitude.A0)+zero(endpoint)+zero(k)))
+        return _finite_edge_local_wide(endpoint,endpoint,k,geometry,amplitude,local_data,C) do u,v,w,gw,aw,phase
+            value = finite_edge_endpoint_derivative(u,w,gw,aw)
+            value*cis(w*(_primal_value(finite_edge_phase_data(gw).phi0)-phase))
+        end
+    end
     data = finite_edge_phase_data(geometry)
     transformed = finite_edge_transform_data(data, amplitude)
     t = _finite_edge_phase_coordinate(
@@ -988,6 +1109,18 @@ function finite_edge_parameter_derivative(
     end
 
     geometry = _finite_edge_promote(geometry, a, b, k)
+    if _finite_edge_long_ranges(geometry)
+        local_data = finite_edge_phase_data(geometry)
+        C = typeof(complex(zero(geometry.rho_s)+zero(amplitude.A0)+zero(a)+zero(b)+zero(k)+
+            zero(first(transformed_derivatives))+zero(phase0_derivative)+
+            zero(lower_coordinate_derivative)+zero(upper_coordinate_derivative)))
+        return _finite_edge_local_wide(a,b,k,geometry,amplitude,local_data,C) do u,v,w,gw,aw,phase
+            d = _faddeeva_widen_bigfloat.(transformed_derivatives)
+            dp,da,db = _faddeeva_widen_bigfloat.((phase0_derivative,lower_coordinate_derivative,upper_coordinate_derivative))
+            value = finite_edge_parameter_derivative(u,v,w,gw,aw,d,dp,da,db;order)
+            value*cis(w*(_primal_value(finite_edge_phase_data(gw).phi0)-phase))
+        end
+    end
     data = finite_edge_phase_data(geometry)
     transformed = finite_edge_transform_data(data, amplitude)
     t_a = _finite_edge_phase_coordinate(

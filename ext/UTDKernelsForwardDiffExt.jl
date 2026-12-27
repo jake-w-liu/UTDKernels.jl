@@ -132,7 +132,7 @@ function UTDKernels._finite_edge_phase_coordinate(
     function leg(a, u, R, b, q, dr, dz)
         R0 = d.c*a
         axial = b*(b/B)*(1+R0/R)
-        radial = ((z-u)+q*a)/(R+R0) / (R*B) / d.c
+        radial = UTDKernels._finite_edge_sum_ratio(z-u, q*a, R, R0) / (R*B) / d.c
         return axial*(partials(t)-dz) - radial*dr
     end
     seeds = leg(g.rho_s,g.z_s,rs,bs,d.q,da,du) + leg(g.rho_p,g.z_p,rp,bp,-d.q,db,dv)

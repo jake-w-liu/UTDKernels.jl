@@ -489,3 +489,228 @@ end
         end
     end
 end
+
+@testset "Inverse phase with unequal, very long transverse ranges" begin
+    # Solve the constant-path ellipse at Φ=Φ₀+t² independently of
+    # the phase derivatives. Compare at unit length, then change units.
+    function inverse_reference(b,h)
+        setprecision(BigFloat,384) do
+            p,z = BigFloat(b),BigFloat(h)
+            center = z/(1+p)
+            function s(t)
+                R = hypot(1+p,z)+t*t
+                w = (R-z)*(R+z)
+                u = (w+1-p*p)/2
+                (z*u + sign(t)*R*sqrt(u*u-w))/w
+            end
+            t = BigFloat(2)^(-40)
+            A(v) = (s(v)-s(-v))/(2v)
+            beta = (s(t)+s(-t)-2center)/(2t*t)
+            gamma = 4(A(t)-A(t/2))/(3t*t)
+            return A(t),beta,gamma
+        end
+    end
+    for (b,z) in ((2,3),(0.5,-2),(1,1),(1,-2),(8,-3))
+        ref = inverse_reference(b,z)
+        for (T,powers) in ((Float16,(0,10,12)), (Float32,(0,42,63,73,78,112)),
+                           (Float64,(0,340,511,536,540,900))), n in powers
+            r = ldexp(one(T), n)
+            g = FiniteEdgeGeometry(r,T(b)*r,zero(T),T(z)*r)
+            d = finite_edge_phase_data(g)
+            amp = FiniteEdgeAmplitude(one(T),zero(T),zero(T))
+            c = finite_edge_transform_data(d,amp)
+            @test c.alpha/sqrt(r) ≈ T(ref[1]) rtol=16eps(T)
+            @test c.beta ≈ T(ref[2]) rtol=16eps(T) atol=eps(T)
+            @test c.gamma*sqrt(r) ≈ T(ref[3]) rtol=16eps(T) atol=eps(T)
+            @test c.G1 ≈ T(2ref[2]) rtol=16eps(T) atol=eps(T)
+            @test c.G2*sqrt(r) ≈ T(3ref[3]) rtol=16eps(T) atol=eps(T)
+        end
+    end
+    g = FiniteEdgeGeometry(1.,2.,0.,3.)
+    d = finite_edge_phase_data(g)
+    fields = (d.q,d.c,d.s0,d.phi0,d.phi2,d.phi3,d.phi4)
+    amp = FiniteEdgeAmplitude(1.,0.,0.)
+    for legacy in (FiniteEdgePhaseData(fields...),FiniteEdgePhaseData{Float64}(fields...))
+        @test finite_edge_transform_data(legacy,amp).beta ≈ sqrt(2)/3 rtol=8eps()
+    end
+    # When one range dominates, the quotient p/(1+p) rounds to one,
+    # but its derivative with respect to p remains representable.
+    for (T,power) in ((Float32,27),(Float64,65))
+        p = ldexp(one(T),power)
+        for flip in (false,true)
+            function leading(x)
+                a,b = flip ? (x,one(T)) : (one(T),x)
+                g = FiniteEdgeGeometry(a,b,zero(T),zero(T))
+                return finite_edge_transform_data(finite_edge_phase_data(g),amp).alpha
+            end
+            x = BigFloat(p)
+            reference = sqrt(2x/(1+x))/(2x*(1+x))
+            @test ForwardDiff.derivative(leading,p) ≈ T(reference) rtol=8eps(T)
+        end
+    end
+end
+
+@testset "Finite-edge fields and derivatives under a change of units" begin
+    for (T,powers) in ((Float32,(39,63,76,112)), (Float64,(300,511,540,900)))
+        o,n = one(T),zero(T)
+        amp = FiniteEdgeAmplitude(o,n,n)
+        data(r,x) = finite_edge_phase_data(FiniteEdgeGeometry(r,r*x,n,3r))
+        beta(r,x) = finite_edge_transform_data(data(r,x),amp).beta
+        g(r) = FiniteEdgeGeometry(r,2r,n,3r)
+        for power in powers
+            r = ldexp(o,power)
+            # Equal ranges have β=0 and a nonzero radial derivative.
+            for x in (o,2o)
+                @test ForwardDiff.derivative(p->beta(r,p),x) ≈
+                    ForwardDiff.derivative(p->beta(o,p),x) rtol=32eps(T)
+            end
+            if power <= (T === Float32 ? 76 : 540)
+                gamma(s,x) = finite_edge_transform_data(
+                    finite_edge_phase_data(FiniteEdgeGeometry(s,x,n,3s)),amp).gamma
+                @test ForwardDiff.derivative(p->gamma(r,p),2r)*r*sqrt(r) ≈
+                    ForwardDiff.derivative(p->gamma(o,p),2o) rtol=32eps(T)
+            end
+            # The second derivative of the stationary point is finite
+            # even when an unscaled quotient-rule numerator overflows.
+            axis(p) = finite_edge_phase_data(FiniteEdgeGeometry(r,r*p,n,-3r)).s0
+            slope(p) = ForwardDiff.derivative(axis,p)
+            @test ForwardDiff.derivative(slope,T(1/8))/r ≈ T(-6/(1+1/8)^3) rtol=16eps(T)
+            @test finite_edge_stationary_phase(2/r,g(r),o)/r ≈
+                  finite_edge_stationary_phase(2o,g(o),o) rtol=16eps(T)
+            @test finite_edge_endpoint_derivative(2r,2/r,g(r),amp) ≈
+                  finite_edge_endpoint_derivative(2o,2o,g(o),amp) rtol=32eps(T)
+            for order in 0:2
+                field(s) = finite_edge_epm(s/2,2s,2/s,g(s),amp;order)/s
+                @test field(r) ≈ field(o) rtol=32eps(T)
+                # A known variation dA=A makes dI=I, including order two.
+                c = finite_edge_transform_data(data(r,2o),amp)
+                dp = finite_edge_parameter_derivative(r/2,2r,2/r,g(r),amp,
+                    (c.G0,c.G1,c.G2),n,n,n;order)
+                @test dp/r ≈ field(o) rtol=32eps(T)
+            end
+            # A local segment exercises t near stationarity. Seed a
+            # physical displacement so the final answer is independent of r.
+            local_field(s,p) = finite_edge_epm(17s/16,5s/4,2/s,
+                FiniteEdgeGeometry(s,p,n,3s),amp)
+            @test ForwardDiff.derivative(p->local_field(r,p),2r) ≈
+                  ForwardDiff.derivative(p->local_field(o,p),2o) rtol=64eps(T)
+        end
+    end
+end
+
+@testset "Short intervals with large, unequal moment scales" begin
+    for (T,powers) in ((Float32,(61,62,76,112)),(Float64,(509,510,540,680,720,900)))
+        o,n=one(T),zero(T)
+        for power in powers
+            r=ldexp(o,power)
+            k=inv(r)
+            g=FiniteEdgeGeometry(r,r,n,n)
+            for (d1,d2) in ((o,n),(n,o)), b in (o/2,o)
+                amp=FiniteEdgeAmplitude(o,d1,d2)
+                ref=cis(T(-2))*(b+d1*b^2/2+d2*b^3/6)
+                @test finite_edge_epm(n,b,k,g,amp) ≈ ref rtol=12eps(T)
+                endpoint=cis(T(-2))*(o+d1*b+d2*b^2/2)
+                @test finite_edge_endpoint_derivative(b,k,g,amp) ≈ endpoint rtol=12eps(T)
+                if power == last(powers) && b==o
+                    @test ForwardDiff.derivative(v->finite_edge_epm(n,v,k,g,amp),b) ≈ endpoint rtol=12eps(T)
+                    db=finite_edge_coordinate_derivative(b,g)
+                    @test finite_edge_parameter_derivative(n,b,k,g,amp,(n,n,n),n,n,db) ≈ endpoint rtol=12eps(T)
+                end
+            end
+        end
+    end
+end
+
+@testset "Rapid phase oscillations on a short finite edge" begin
+    # For equal ranges r and k=hr the residual phase is hs²+O(h/r²).
+    # Keep the (much larger) constant phase in the comparison.
+    for h in (10,100)
+        ref,err = quadgk(s -> (1+s^2/2)*cis(-h*s^2),BigFloat(0),BigFloat(1);rtol=big"1e-32")
+        @test err <= big"1e-30"*abs(ref)
+        for (T,p) in ((Float32,103),(Float64,720))
+            o,n = one(T),zero(T)
+            r = ldexp(o,p)
+            k = T(h)*r
+            g = FiniteEdgeGeometry(r,r,n,n)
+            amp = FiniteEdgeAmplitude(o,n,o)
+            carrier = cis(-2BigFloat(k)*r)
+            @test finite_edge_epm(n,o,k,g,amp) ≈ Complex{T}(carrier*ref) rtol=12eps(T)
+        end
+    end
+end
+
+@testset "Finite-edge stationary derivatives with small curvature" begin
+    # For equal transverse ranges and zero offsets dt/ds at zero is
+    # r^(-1/2). Its derivative can remain normal after dΦ₂/dr vanishes.
+    for (T,p) in ((Float16,13),(Float32,76),(Float64,540))
+        r = ldexp(one(T),p)
+        n = zero(T)
+        scene(a) = FiniteEdgeGeometry(a,a,n,n)
+        slope(a) = finite_edge_coordinate_derivative(n,scene(a))
+        via_ad(a) = ForwardDiff.derivative(x -> finite_edge_phase_coordinate(x,scene(a)),n)
+        expected = T(-big"0.5"/sqrt(BigFloat(r))^3)
+        @test !iszero(expected)
+        @test ForwardDiff.derivative(slope,r) ≈ expected rtol=8eps(T)
+        @test ForwardDiff.derivative(via_ad,r) ≈ expected rtol=8eps(T)
+    end
+
+    # A positive subnormal Φ₂ can round to zero when divided by two.
+    for h in (24,28,30,31)
+        g = FiniteEdgeGeometry(Float16(1024),Float16(1024),Float16(-1024h),Float16(1024h))
+        r,z = BigFloat(1024),BigFloat(1024h)
+        @test finite_edge_coordinate_derivative(Float16(0),g) ≈
+              Float16(r/hypot(r,z)^(3//2)) rtol=4eps(Float16)
+        for s in Float16[0.5,1,2]
+            x = BigFloat(s)
+            a,b = hypot(r,x+z),hypot(r,x-z)
+            t = sqrt(a+b-2hypot(r,z))
+            local_slope = ((x+z)/a + (x-z)/b)/(2t)
+            @test finite_edge_phase_coordinate(s,g) ≈ Float16(t) rtol=4eps(Float16)
+            @test finite_edge_coordinate_derivative(s,g) ≈ Float16(local_slope) rtol=4eps(Float16)
+        end
+    end
+end
+
+@testset "Finite-edge displacements and sums at large radii" begin
+    for (T,p) in ((Float16,9),(Float32,68),(Float64,525))
+        # The two opposite axial directions cancel exactly. Products
+        # forming their weighted mean need not fit in the original type.
+        r = ldexp(one(T),p)
+        n = zero(T)
+        for (a,b) in ((r,5r),(2r,3r),(5r,r))
+            g = FiniteEdgeGeometry(a,b,-a,b)
+            @test iszero(finite_edge_phase_data(g).s0)
+            @test iszero(finite_edge_phase_coordinate(n,g))
+            @test iszero(finite_edge_phase_derivative(n,g))
+        end
+
+        # Both legs fit but the longer leg plus its projection does not.
+        scale = ldexp(one(T),exponent(floatmax(T))-1)
+        ratio = T(2.5)
+        geometry(b) = FiniteEdgeGeometry(scale,b,n,n)
+        g = geometry(ratio*scale)
+        for h in (T(0.375),T(0.5),one(T))
+            x = h*scale
+            a,b = BigFloat(h),BigFloat(ratio)
+            v,w = hypot(1,a),hypot(b,a)
+            t = sqrt(v+w-1-b)
+            ds = a*(inv(v)+inv(w))/(2t)
+            db = (b/w-1)/(2t)
+            radial = ForwardDiff.derivative(y -> finite_edge_phase_coordinate(x,geometry(y)),
+                                            ratio*scale)
+            @test finite_edge_phase_coordinate(x,g)/sqrt(scale) ≈ T(t) rtol=10eps(T)
+            @test finite_edge_coordinate_derivative(x,g)*sqrt(scale) ≈ T(ds) rtol=10eps(T)
+            @test radial*sqrt(scale) ≈ T(db) rtol=10eps(T)
+        end
+
+        # A short segment with one remote leg tends to its endpoint
+        # integrand, including when the divided difference needs scaling.
+        mixed = FiniteEdgeGeometry(one(T),ratio*scale,n,n)
+        amp = FiniteEdgeAmplitude(one(T),n,n)
+        for x in T[0.5,1,4]
+            y = nextfloat(x)
+            value = finite_edge_epm(x,y,inv(scale),mixed,amp)/(y-x)
+            @test value ≈ finite_edge_endpoint_derivative(x,inv(scale),mixed,amp) rtol=8eps(T)
+        end
+    end
+end
