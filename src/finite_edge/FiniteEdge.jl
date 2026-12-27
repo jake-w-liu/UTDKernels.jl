@@ -176,6 +176,13 @@ end
 
 """Exact propagation phase `Φ(s) = R_s(s) + R_p(s)`."""
 function finite_edge_phase(s, geometry::FiniteEdgeGeometry)
+    if s isa AbstractArray{<:Real} && !isconcretetype(eltype(s))
+        # A dual coordinate can share an array with ordinary reals. Keep
+        # its factored axial slope when the two range derivatives cancel.
+        all(value -> isfinite(_primal_value(value)), s) ||
+            throw(DomainError(s, "edge coordinates s must be finite"))
+        return map(value -> finite_edge_phase(value, geometry), s)
+    end
     rs, rp = finite_edge_distances(s, geometry)
     value = rs .+ rp
     if value isa Number
@@ -553,14 +560,16 @@ function finite_edge_phase_coordinate(
     threshold_primal = _primal_value(cancellation_threshold)
     isfinite(threshold_primal) && threshold_primal >= zero(threshold_primal) ||
         throw(ArgumentError("cancellation_threshold must be finite and nonnegative"))
-    if isconcretetype(eltype(s))
-        geometry = _finite_edge_promote(geometry, zero(eltype(s)))
+    if !isconcretetype(eltype(s))
+        # Each coordinate selects its own precision for the stationary data.
+        return map(value -> finite_edge_phase_coordinate(value, geometry; cancellation_threshold), s)
     end
-    data = finite_edge_phase_data(geometry)
+    promoted = _finite_edge_promote(geometry, zero(eltype(s)))
+    data = finite_edge_phase_data(promoted)
     return map(
         value -> _finite_edge_phase_coordinate(
             value,
-            geometry,
+            promoted,
             data,
             threshold_primal,
         ),

@@ -170,8 +170,31 @@ end
             @test ForwardDiff.derivative(t -> finite_edge_phase(t,g), x) ≈ T(slope) rtol=16eps(T)
             grad = ForwardDiff.derivative(t -> only(finite_edge_phase([t],g)), x)
             @test grad ≈ T(slope) rtol=16eps(T)
+            mixed = ForwardDiff.derivative(t -> last(finite_edge_phase(Real[zero(T),t],g)), x)
+            @test mixed ≈ T(slope) rtol=16eps(T)
         end
     end
+end
+
+@testset "Finite-edge coordinates with abstract element types" begin
+    # A Float64 coordinate widens all stationary data, including when
+    # the vector's declared element type is abstract. At r=1/32,
+    # the unpromoted fourth phase derivative overflows Float16.
+    for r in (1.0, 1/32)
+        g = FiniteEdgeGeometry(Float16.((r,2r,-r/4,r/4))...)
+        xs = Real[0.05r,0.45r]
+        t = map(xs) do s
+            a,b,x = BigFloat.((r,2r,s))
+            Float64(sqrt(hypot(a,x+a/4) + hypot(b,x-a/4) - hypot(a+b,a/2)))
+        end
+        @test finite_edge_phase_coordinate(Float64.(xs), g) ≈ t rtol=8eps()
+        @test finite_edge_phase_coordinate(xs, g) ≈ t rtol=8eps()
+    end
+    g = FiniteEdgeGeometry(1f0,2f0,-0.25f0,0.25f0)
+    xs = Union{Float32,Float64}[0.05f0,0.45]
+    @test finite_edge_phase_coordinate(xs, g) == finite_edge_phase_coordinate.(xs, Ref(g))
+    d = ForwardDiff.derivative(x -> only(finite_edge_phase_coordinate(Real[x], g)), 0.05)
+    @test d ≈ finite_edge_coordinate_derivative(0.05,g) rtol=8eps()
 end
 
 @testset "Finite-edge translated, mixed and axial geometry" begin
