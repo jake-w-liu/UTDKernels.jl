@@ -36,7 +36,7 @@ SoftwareX article describing `UTDKernels.jl`.
 
 ## Reproducing
 
-Use Julia 1.12 or later. From the package root, instantiate the numerical
+Use Julia 1.13 or later. From the package root, instantiate the numerical
 environment and generate the CSV files. Neither step requires a renderer.
 
 ```bash

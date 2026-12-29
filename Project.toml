@@ -1,6 +1,6 @@
 name = "UTDKernels"
 uuid = "970fd46b-db34-494d-92d6-28101d6e9662"
-version = "0.5.27"
+version = "0.5.28"
 
 [deps]
 FastGaussQuadrature = "442a2c76-b920-505d-bb47-c5924d526838"
@@ -25,7 +25,7 @@ Random = "1.11"
 SpecialFunctions = "2"
 Statistics = "1"
 Test = "1.11"
-julia = "1.12"
+julia = "1.13"
 
 [extras]
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"

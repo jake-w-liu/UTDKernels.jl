@@ -32,7 +32,7 @@ end
 function central_study_main(study::AbstractString,study_directory::AbstractString,
                             codes_root::AbstractString;arguments=ARGS,stage=nothing)
     study in CentralLauncherContract.STUDIES || throw(ArgumentError("unsupported study: $study"))
-    VERSION>=v"1.12" || error("study reproduction requires Julia 1.12 or newer")
+    VERSION >= v"1.13" || error("study reproduction requires Julia 1.13 or newer")
     backend="both";plots=true;instantiate_only=false
     index=1
     while index<=length(arguments)

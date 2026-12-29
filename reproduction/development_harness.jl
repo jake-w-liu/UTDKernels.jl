@@ -141,7 +141,7 @@ end
 
 function main(arguments=ARGS)
     configuration=options(arguments)
-    VERSION>=v"1.12" || error("central audit requires Julia1.12 or newer")
+    VERSION >= v"1.13" || error("central audit requires Julia 1.13 or newer")
     Threads.nthreads()==4 && Int(Base.JLOptions().check_bounds)==1 ||
         error("launch the audit with --threads=4 --check-bounds=yes")
     entries=validate_study_entries(configuration.project,configuration.codes)

@@ -4,7 +4,7 @@ This optional environment runs the complete experiment definitions with either
 UTDKernels scalar models or DiffUTD spatial fields. The production package does
 not depend on this environment's plotting and artifact tools.
 
-Use Julia 1.12 or newer. Place the two checkouts beside one another, named
+Use Julia 1.13 or newer. Place the two checkouts beside one another, named
 `UTDKernels.jl` and `DiffUTD.jl`; access to DiffUTD is required even for the
 kernel run because provenance records both packages. From the UTDKernels root:
 
