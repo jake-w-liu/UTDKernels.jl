@@ -18,6 +18,19 @@ const DEFAULT_TRANSITION_TOL = NUMERICS_TRANSITION_TOL
     return sqrt(eps(T))
 end
 
+# MPFR returns a C long from frexp, including on 64-bit Windows where
+# C long has 32 bits. Combining even three valid exponents can overflow it.
+# Keep exponent arithmetic wide until the final scaling. MPFR's entire
+# exponent span fits in a C long, so larger shifts necessarily saturate.
+@inline _binary_parts(x) = frexp(x)
+@inline function _binary_parts(x::BigFloat)
+    m, e = frexp(x)
+    return m, widen(e)
+end
+@inline _binary_shift(x, e) = ldexp(x, e)
+# Use the native MPFR shift. Generic ldexp may form 2^e separately.
+@inline _binary_shift(x::BigFloat, e) = ldexp(x, clamp(e, Clong))
+
 # Extract the primal scalar from an AD number without depending on a particular
 # differentiation package. This is used for discrete branch decisions; the
 # differentiable arithmetic remains on the original number.
@@ -152,6 +165,16 @@ function _cis_product(first::Real, second::Real, rest::Real...)
     ad_range_risk=false
     ad_work_bits=0
     differentiated = any(_number_contains_ad,values)
+    if phase isa BigFloat && (lost_nonzero || !isfinite(phase))
+        # A product below the MPFR range has a unit phasor to working
+        # precision. Restore the combined exponent first, because a later
+        # factor can still rescue an underflowing intermediate product.
+        any(iszero, values) && return complex(one(phase), zero(phase))
+        parts = _binary_parts.(BigFloat.(values))
+        phase = _binary_shift(prod(Base.first,parts), sum(Base.last,parts))
+        isfinite(phase) || throw(DomainError(phase, "wave phase exceeds the MPFR range"))
+        return cis(phase)
+    end
     if differentiated
         R=promote_type((typeof(float(_primal_value(v))) for v in values)...)
         ranges=_scalar_leaf_range.(values)

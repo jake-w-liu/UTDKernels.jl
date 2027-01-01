@@ -35,10 +35,10 @@ end
 
 @inline function _scaled_loss_ratio(σ::T, f::T, scale::T) where {T<:AbstractFloat}
     iszero(σ) && return zero(T)
-    mσ, eσ = frexp(σ)
-    mf, ef = frexp(f)
-    ms, es = frexp(scale)
-    return ldexp((mσ / mf) / ms, eσ - ef - es)
+    mσ, eσ = _binary_parts(σ)
+    mf, ef = _binary_parts(f)
+    ms, es = _binary_parts(scale)
+    return _binary_shift((mσ / mf) / ms, eσ - ef - es)
 end
 
 @inline _scaled_loss_ratio(σ::Real, f::Real, scale::Real) = (σ / f) / scale

@@ -35,21 +35,27 @@ end
            abs(sin(_primal_value(_kp_phase(psi,offset)))) <= threshold
 end
 
-@inline function _scaled_sqrt_product(x::T, y::T, z::T) where {T<:AbstractFloat}
+@inline function _scaled_sqrt_product(x::T, y::T, z::T, factor::T=one(T)) where {T<:AbstractFloat}
     (iszero(x) || iszero(y) || iszero(z)) && return zero(T)
-    mx, ex = frexp(x)
-    my, ey = frexp(y)
-    mz, ez = frexp(z)
+    mx, ex = _binary_parts(x)
+    my, ey = _binary_parts(y)
+    mz, ez = _binary_parts(z)
     exponent = ex + ey + ez
     mantissa = mx * my * mz
     if isodd(exponent)
         mantissa *= 2
         exponent -= 1
     end
-    return ldexp(sqrt(mantissa), exponent ÷ 2)
+    # A small square root can become representable after multiplying
+    # by the boundary coordinate. Round only after including its scale.
+    isone(factor) && return _binary_shift(sqrt(mantissa), exponent ÷ 2)
+    mb, eb = _binary_parts(factor)
+    return _binary_shift(sqrt(mantissa) * mb, (exponent ÷ 2) + eb)
 end
 
 @inline _scaled_sqrt_product(x::Real, y::Real, z::Real) = sqrt(x) * sqrt(y) * sqrt(z)
+@inline _scaled_sqrt_product(x::Real, y::Real, z::Real, b::Real) =
+    _scaled_sqrt_product(x, y, z) * b
 
 @inline function _validate_effective_L(L::Number)
     if L isa Real

@@ -338,34 +338,41 @@ end
 # Error-free scaled products for the normalized determinant. The products are
 # formed near unit magnitude, so fma tails retain the bits that a direct
 # `a*c-b*b` or `1-rho*rho` subtraction would discard near rank one.
-function _bivariate_hessian_primal(a::T, b::T, c::T) where {T<:Union{Float32,Float64}}
-    mantissa_a, exponent_a = frexp(a)
-    mantissa_c, exponent_c = frexp(c)
+function _bivariate_hessian_primal(a::T, b::T, c::T) where {T<:Union{Float16,Float32,Float64,BigFloat}}
+    mantissa_a, exponent_a = _binary_parts(a)
+    mantissa_c, exponent_c = _binary_parts(c)
     if iszero(b)
         return -b, one(T)
     end
-    mantissa_b, exponent_b = frexp(abs(b))
+    mantissa_b, exponent_b = _binary_parts(abs(b))
     product_exponent = exponent_a + exponent_c
     square_exponent = 2exponent_b
     common_exponent = max(product_exponent, square_exponent)
 
-    scaled_a = ldexp(mantissa_a, product_exponent - common_exponent)
+    scaled_a = _binary_shift(mantissa_a, product_exponent - common_exponent)
     product = scaled_a * mantissa_c
     product_tail = fma(scaled_a, mantissa_c, -product)
-    scaled_b = ldexp(mantissa_b, square_exponent - common_exponent)
+    scaled_b = _binary_shift(mantissa_b, square_exponent - common_exponent)
     square = scaled_b * mantissa_b
     square_tail = fma(scaled_b, mantissa_b, -square)
     determinant = (product - square) + (product_tail - square_tail)
     denominator = product + product_tail
     scale = determinant / denominator
 
+    # A rounded sqrt(a*c) can equal abs(b) even when the correctly
+    # rounded correlation lies inside the open interval. Use the small
+    # difference 1-|rho| = scale/(1+|rho|) near either endpoint.
+    if zero(T) < scale < T(0.25)
+        gap = scale / (one(T) + sqrt(one(T) - scale))
+        return -copysign(one(T) - gap, b), scale
+    end
     root_product = denominator
     even_exponent = common_exponent
     if isodd(even_exponent)
         root_product *= 2
         even_exponent -= 1
     end
-    scaled_ratio = ldexp(mantissa_b, exponent_b - even_exponent ÷ 2)
+    scaled_ratio = _binary_shift(mantissa_b, exponent_b - even_exponent ÷ 2)
     rho = -copysign(scaled_ratio / sqrt(root_product), b)
     return rho, scale
 end
@@ -377,7 +384,8 @@ function _bivariate_hessian_primal(a::T, b::T, c::T) where {T<:Real}
 end
 
 @inline function _bivariate_correct_primal(value, robust_primal)
-    return value + (robust_primal - _primal_value(value))
+    value isa AbstractFloat && return robust_primal
+    return (value - _primal_value(value)) + robust_primal
 end
 
 """
@@ -388,6 +396,8 @@ Map the positive-definite quadratic phase
 be finite, `a>0`, `c>0`, `k>0`, and `a*c-b^2>0`. The normalized determinant is
 formed from scaled error-free products, avoiding a BigFloat fallback and
 retaining near-rank-one product bits. The return value is a named tuple.
+When the correlation itself rounds to ±1, use higher precision for the map
+and the subsequent transition. The coordinates can still be nonzero.
 """
 function bivariate_transition_hessian(
     a::Real,
@@ -418,6 +428,20 @@ function bivariate_transition_hessian(
         "a, c, and k must be positive",
     ))
 
+    # In half precision even the normalized determinant can be subnormal.
+    # Retain its bits until the boundary factors have been applied.
+    if a_primal isa Float16
+        aw, bw, cw, uw, vw, kw = _faddeeva_widen_float64.((
+            a_value, b_value, c_value, u_value, v_value, k_value,
+        ))
+        wide = bivariate_transition_hessian(aw, bw, cw, uw, vw; k=kw)
+        result = map(v -> convert(typeof(a_value), v), wide)
+        all(_number_isfinite, result) || throw(DomainError(
+            (a, b, c, u_boundary, v_boundary, k),
+            "canonical Hessian coordinates are non-finite",
+        ))
+        return result
+    end
     robust_rho, robust_scale = _bivariate_hessian_primal(a_primal, b_primal, c_primal)
     (isfinite(robust_rho) && isfinite(robust_scale) && robust_scale > zero(robust_scale)) ||
         throw(DomainError(
@@ -429,8 +453,8 @@ function bivariate_transition_hessian(
     rho = _bivariate_correct_primal(rho_raw, robust_rho)
     scale_raw = muladd(-rho, rho, one(rho))
     determinant_scale = _bivariate_correct_primal(scale_raw, robust_scale)
-    xi = _scaled_sqrt_product(k_value, a_value, determinant_scale) * u_value
-    eta = _scaled_sqrt_product(k_value, c_value, determinant_scale) * v_value
+    xi = _scaled_sqrt_product(k_value, a_value, determinant_scale, u_value)
+    eta = _scaled_sqrt_product(k_value, c_value, determinant_scale, v_value)
     (_number_isfinite(xi) && _number_isfinite(eta) && _number_isfinite(rho)) ||
         throw(DomainError(
             (a, b, c, u_boundary, v_boundary, k),

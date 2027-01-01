@@ -23,9 +23,9 @@ function spreading_factor(s::Real, sp::Real)
     return (sqrt(sp) / s) / sqrt(1 + sp / s)
 end
 
-@inline _ldexp_number(z::Real, exponent::Int) = ldexp(z, exponent)
-@inline _ldexp_number(z::Complex, exponent::Int) =
-    complex(ldexp(real(z), exponent), ldexp(imag(z), exponent))
+@inline _ldexp_number(z::Real, exponent::Integer) = _binary_shift(z, exponent)
+@inline _ldexp_number(z::Complex, exponent::Integer) =
+    complex(_binary_shift(real(z), exponent), _binary_shift(imag(z), exponent))
 @inline _max_component(z::Number) = max(abs(real(z)), abs(imag(z)))
 
 function _wedge_gain_scale(imag_k::T, s::T) where {T<:AbstractFloat}
@@ -38,24 +38,24 @@ function _wedge_gain_scale(imag_k::T, s::T) where {T<:AbstractFloat}
     gain < -8range && return (zero(T), 0)
     residual = fma(imag_k, s, -gain)
     if abs(gain) < range / 2
-        return frexp(exp(gain) * exp(residual))
+        return _binary_parts(exp(gain) * exp(residual))
     end
     # Evaluate the exponential on a normal range; keep its binary exponent
     # separate until the input amplitudes and spreading have been combined.
-    mantissa, exponent = frexp(exp(gain / 8))
+    mantissa, exponent = _binary_parts(exp(gain / 8))
     return (mantissa^8 * exp(residual), 8exponent)
 end
 
 function _spreading_binary_scale(s::T, sp::T) where {T<:AbstractFloat}
-    isinf(sp) && return frexp(inv(sqrt(s)))
+    isinf(sp) && return _binary_parts(inv(sqrt(s)))
     if sp >= s
-        return frexp(inv(sqrt(s) * sqrt(one(T) + s / sp)))
+        return _binary_parts(inv(sqrt(s) * sqrt(one(T) + s / sp)))
     end
 
-    msp, esp = frexp(sqrt(sp))
-    ms, es = frexp(s)
-    mc, ec = frexp(inv(sqrt(one(T) + sp / s)))
-    mantissa, correction = frexp((msp / ms) * mc)
+    msp, esp = _binary_parts(sqrt(sp))
+    ms, es = _binary_parts(s)
+    mc, ec = _binary_parts(inv(sqrt(one(T) + sp / s)))
+    mantissa, correction = _binary_parts((msp / ms) * mc)
     return mantissa, esp - es + ec + correction
 end
 
@@ -64,7 +64,7 @@ function _scaled_field_product(
     y::Number,
     phase::Number,
     scale_mantissa::Real,
-    scale_exponent::Int,
+    scale_exponent::Integer,
 )
     T = promote_type(
         typeof(float(real(x))), typeof(float(imag(x))),
@@ -72,20 +72,20 @@ function _scaled_field_product(
         typeof(float(real(phase))), typeof(float(imag(phase))),
         typeof(float(scale_mantissa)),
     )
-    T in (Float16, Float32, Float64) || return nothing
+    T in (Float16, Float32, Float64, BigFloat) || return nothing
 
     xc = Complex{T}(x)
     yc = Complex{T}(y)
     pc = Complex{T}(phase)
     (iszero(xc) || iszero(yc)) && return zero(xc * yc * pc)
 
-    _, ex = frexp(_max_component(xc))
-    _, ey = frexp(_max_component(yc))
+    _, ex = _binary_parts(_max_component(xc))
+    _, ey = _binary_parts(_max_component(yc))
     xn = _ldexp_number(xc, -ex)
     yn = _ldexp_number(yc, -ey)
 
     normalized = xn * yn * pc * T(scale_mantissa)
-    _, en = frexp(_max_component(normalized))
+    _, en = _binary_parts(_max_component(normalized))
     normalized = _ldexp_number(normalized, -en)
     return _ldexp_number(normalized, ex + ey + scale_exponent + en)
 end
@@ -138,20 +138,29 @@ function pec_wedge_apply_sh(
         )
     end
 
-    phase_factor = _propagation_phase(real(k), s)
+    # A gain outside the distance type's range can still be balanced
+    # by a wider coefficient or incident field. Work in each channel's
+    # output type and reuse the factors when both have the same type.
     imag_k, s_eval, sp_eval = promote(float(imag(k)), float(s), float(sp))
-    if s_eval isa Union{Float16,Float32,Float64}
-        A_mantissa, A_exponent = _spreading_binary_scale(s_eval, sp_eval)
-        gain_mantissa, gain_exponent = _wedge_gain_scale(imag_k, s_eval)
-        mantissa = A_mantissa * gain_mantissa
-        exponent = A_exponent + gain_exponent
-        Es_d = _scaled_field_product(Ds, Es_i, phase_factor, mantissa, exponent)
-        Eh_d = _scaled_field_product(Dh, Eh_i, phase_factor, mantissa, exponent)
-        if Es_d !== nothing && Eh_d !== nothing
-            return _checked_coefficients(Es_d, Eh_d)
-        end
+    channel_type(D, E) = promote_type(typeof(s_eval), typeof(float(real(k))),
+                                      typeof(float(real(D))), typeof(float(real(E))))
+    function factors(::Type{T}) where {T}
+        phase = _propagation_phase(T(real(k)), T(s_eval))
+        a, ea = _spreading_binary_scale(T(s_eval), T(sp_eval))
+        g, eg = _wedge_gain_scale(T(imag_k), T(s_eval))
+        return phase, a * g, ea + eg
+    end
+    soft, hard = channel_type(Ds, Es_i), channel_type(Dh, Eh_i)
+    supported = (Float16, Float32, Float64, BigFloat)
+    if soft in supported && hard in supported
+        sf = factors(soft)
+        hf = soft === hard ? sf : factors(hard)
+        Es_d = _scaled_field_product(Ds, Es_i, sf...)
+        Eh_d = _scaled_field_product(Dh, Eh_i, hf...)
+        return _checked_coefficients(Es_d, Eh_d)
     end
 
+    phase_factor = _propagation_phase(real(k), s)
     A = spreading_factor(s_eval, sp_eval)
     factor = A * phase_factor * exp(imag_k * s_eval)
     _number_isfinite(factor) || throw(DomainError(

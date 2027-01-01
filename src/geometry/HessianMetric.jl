@@ -98,9 +98,9 @@ function _hessian_dual_norm_2(H, g, ::Type{T}, scale) where {T<:Real}
     h22 = _hessian_symmetric_entry(H, 2, 2, T)
     l11 = _hessian_positive_root(h11, "first pivot")
     l21 = h21 / l11
-    l22 = _hessian_positive_root(
-        muladd(-l21, l21, h22), "second pivot",
-    )
+    pivot = muladd(-l21, l21, h22)
+    _hessian_small_pivot(pivot, h22) && return nothing
+    l22 = _hessian_positive_root(pivot, "second pivot")
     y1 = _hessian_scaled_covector(g, 1, T, scale) / l11
     y2 = (_hessian_scaled_covector(g, 2, T, scale) - l21 * y1) / l22
     return hypot(y1, y2)
@@ -117,11 +117,12 @@ function _hessian_dual_norm_3(H, g, ::Type{T}, scale) where {T<:Real}
     l11 = _hessian_positive_root(h11, "first pivot")
     l21 = h21 / l11
     l31 = h31 / l11
-    l22 = _hessian_positive_root(
-        muladd(-l21, l21, h22), "second pivot",
-    )
+    pivot = muladd(-l21, l21, h22)
+    _hessian_small_pivot(pivot, h22) && return nothing
+    l22 = _hessian_positive_root(pivot, "second pivot")
     l32 = muladd(-l31, l21, h32) / l22
     third_pivot = muladd(-l32, l32, muladd(-l31, l31, h33))
+    _hessian_small_pivot(third_pivot, h33) && return nothing
     l33 = _hessian_positive_root(third_pivot, "third pivot")
 
     y1 = _hessian_scaled_covector(g, 1, T, scale) / l11
@@ -136,7 +137,10 @@ function _hessian_dual_norm_generic(H, g, ::Type{T}, dimension::Int, scale) wher
         workspace[row, column] = _hessian_symmetric_entry(H, row, column, T)
     end
     factor = cholesky!(Hermitian(workspace); check=false)
-    issuccess(factor) || throw(DomainError(H, "H must be positive definite"))
+    issuccess(factor) || return nothing
+    @inbounds for i in 1:dimension
+        _hessian_small_pivot(workspace[i,i]^2, H[i,i]) && return nothing
+    end
 
     transformed = Vector{T}(undef, dimension)
     @inbounds for index in 1:dimension
@@ -151,11 +155,74 @@ function _hessian_dual_norm_generic(H, g, ::Type{T}, dimension::Int, scale) wher
     return dual_norm
 end
 
+# Subtracting two nearly equal products can reverse the sign of a
+# Cholesky pivot. Recheck a small pivot on the original input.
+@inline _hessian_small_pivot(p, diagonal) =
+    _primal_value(p) <= _primal_value(diagonal) / 16
+
+@inline _hessian_shift(x::BigFloat, s) = _binary_shift(x, s)
+function _hessian_shift(x, s)
+    # Scale all Taylor coefficients together. Split the exponent so
+    # that the scale itself fits even at the ends of the MPFR range.
+    step, rest = divrem(s, 4)
+    factor = _binary_shift(one(BigFloat), step)
+    return ((((x * factor) * factor) * factor) * factor) * _binary_shift(one(BigFloat), rest)
+end
+
+function _hessian_balanced_norm(H, g, ::Type{T}, ::Type{R}, n) where {T,R}
+    # The dual norm is unchanged by H -> D*H*D, g -> D*g. Choose
+    # powers of two for D before normalizing the covector. Otherwise
+    # g[i]/max(abs,g) may vanish even if g[i]/sqrt(H[i,i]) is large.
+    bits = precision(R)
+    W = promote_type(T, BigFloat)
+    q, exponent_scale = setprecision(BigFloat, max(256, 4bits + 64)) do
+        shifts = map(1:n) do i
+            h = _primal_value(convert(W, H[i,i]))
+            h > 0 || throw(DomainError(H, "H must be positive definite"))
+            return -fld(last(_binary_parts(h)), 2)
+        end
+        common = maximum(last(_binary_parts(abs(_primal_value(convert(W, g[i]))))) + shifts[i]
+                         for i in 1:n if !iszero(_primal_value(g[i])))
+        entries = Matrix{W}(undef, n, n)
+        v = Vector{W}(undef, n)
+        for j in 1:n
+            v[j] = _hessian_shift(convert(W, g[j]), shifts[j] - common)
+            for i in 1:j
+                entries[i,j] = _hessian_shift(_hessian_symmetric_entry(H, i, j, W),
+                                              shifts[i] + shifts[j])
+            end
+        end
+        factor = cholesky!(Hermitian(entries, :U); check=false)
+        issuccess(factor) || throw(DomainError(H, "H must be positive definite"))
+        # The scaled diagonal lies in [1/2,2). Roundoff on an exactly
+        # singular matrix must not become a positive pivot.
+        threshold = 16n * eps(one(BigFloat))
+        all(i -> _primal_value(entries[i,i])^2 > threshold, 1:n) ||
+            throw(DomainError(H, "H has no resolved positive pivot"))
+        ldiv!(factor.L, v)
+        magnitude = sqrt(sum(abs2, v))
+        # Two finite factors can represent a norm outside the target
+        # range. Keep them separate until the observable is evaluated.
+        total = last(_binary_parts(_primal_value(magnitude))) + common
+        shift = fld(total, 2)
+        return _hessian_shift(magnitude, common - shift), shift
+    end
+    return convert(T, q) + zero(T), _binary_shift(one(R), exponent_scale)
+end
+
 function _hessian_scaled_dual_norm(
     H::AbstractMatrix{TH},
     g::AbstractVector{TG},
 ) where {TH<:Real,TG<:Real}
-    T, _, dimension, scale = _validate_hessian_metric_inputs(H, g)
+    T, R, dimension, scale = _validate_hessian_metric_inputs(H, g)
+    if dimension > 1 && R <: Union{Float16,Float32,Float64,BigFloat}
+        low, high = sqrt(floatmin(R)), sqrt(floatmax(R))
+        @inbounds for i in 1:dimension
+            if !(low <= _primal_value(H[i,i]) <= high)
+                return _hessian_balanced_norm(H, g, T, R, dimension)
+            end
+        end
+    end
     dual_norm = if dimension == 1
         _hessian_dual_norm_1(H, g, T, scale)
     elseif dimension == 2
@@ -165,6 +232,7 @@ function _hessian_scaled_dual_norm(
     else
         _hessian_dual_norm_generic(H, g, T, dimension, scale)
     end
+    isnothing(dual_norm) && return _hessian_balanced_norm(H, g, T, R, dimension)
     primal = _primal_value(dual_norm)
     (isfinite(primal) && primal > zero(primal)) || throw(DomainError(
         (H, g), "Hessian dual norm must be finite and positive",
@@ -178,11 +246,11 @@ end
     second_denominator::T,
 ) where {T<:AbstractFloat}
     iszero(numerator) && return numerator
-    numerator_mantissa, numerator_exponent = frexp(numerator)
-    first_mantissa, first_exponent = frexp(first_denominator)
-    second_mantissa, second_exponent = frexp(second_denominator)
+    numerator_mantissa, numerator_exponent = _binary_parts(numerator)
+    first_mantissa, first_exponent = _binary_parts(first_denominator)
+    second_mantissa, second_exponent = _binary_parts(second_denominator)
     mantissa = (numerator_mantissa / first_mantissa) / second_mantissa
-    return ldexp(
+    return _binary_shift(
         mantissa,
         numerator_exponent - first_exponent - second_exponent,
     )
@@ -286,13 +354,13 @@ end
 
 @inline function _hessian_argument_from_factors(k::T, delta::T, q::T, scale::T) where {T<:AbstractFloat}
     iszero(delta) && return zero(T)
-    mk, ek = frexp(k)
-    md, ed = frexp(delta)
-    mq, eq = frexp(q)
-    ms, es = frexp(scale)
+    mk, ek = _binary_parts(k)
+    md, ed = _binary_parts(delta)
+    mq, eq = _binary_parts(q)
+    ms, es = _binary_parts(scale)
     # The signed coordinate itself can overflow even when k times its square
     # is representable. Apply the net exponent only to the final argument.
-    return ldexp((mk / 2) * (md / (mq * ms))^2, ek + 2 * (ed - eq - es))
+    return _binary_shift((mk / 2) * (md / (mq * ms))^2, ek + 2 * (ed - eq - es))
 end
 
 @inline function _hessian_argument_from_factors(k, delta, q, scale)

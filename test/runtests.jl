@@ -1,6 +1,7 @@
 using Test
 
 @testset "UTDKernels.jl" begin
+    include("test_binary_exponents.jl")
     include("test_fresnel_dyadic_boundaries.jl")
     include("test_kp_half_plane.jl")
     include("test_wedge_exact_boundary.jl")
